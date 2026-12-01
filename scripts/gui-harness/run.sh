@@ -80,9 +80,14 @@ run_flow() {
   local evid="$EVID_ROOT/$name-$EXPECT"
   rm -rf "$evid"; mkdir -p "$evid"
   echo "--- flow $name (expect: $EXPECT, app: $APP)"
+  # orca cannot track a bare process named exactly like a bundled app
+  # (OpenMount); give the target binary a unique process name per run.
+  local target="$evid/target-app"
+  cp "$APP" "$target"; chmod +x "$target"
   # shellcheck disable=SC2094
-  ( "$fn" "$APP" "$evid/home" "$EXPECT" "$STUB" ) 2>&1 | tee "$evid/flow.log"
+  ( "$fn" "$target" "$evid/home" "$EXPECT" "$STUB" ) 2>&1 | tee "$evid/flow.log"
   local rc=${PIPESTATUS[0]}
+  rm -f "$target"
   [ "$rc" -eq 0 ] && echo "FLOW-PASS: $name" || echo "FLOW-FAIL: $name (exit $rc)"
   return "$rc"
 }

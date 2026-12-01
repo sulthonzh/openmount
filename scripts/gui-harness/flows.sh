@@ -12,6 +12,7 @@ source "$HARNESS_DIR/lib.sh"
 seed_base() {
   local home="$1" rclone_path="$2"
   harness_seed_config "$home" "{
+    \"version\": 1,
     \"drives\": [],
     \"settings\": { \"launchAtLogin\": false, \"unmountAllOnQuit\": false, \"remountOnWake\": false,
                     \"showCacheUsage\": true, \"preferredRclonePath\": \"$rclone_path\" }
@@ -27,22 +28,30 @@ flow_u1_dup_path() {
   local occupied="$home/mnt-occupied"
   mkdir -p "$occupied"
   harness_seed_config "$home" "{
+    \"version\": 1,
     \"drives\": [{ \"id\": \"11111111-1111-1111-1111-111111111111\",
       \"name\": \"Existing Drive\", \"remoteName\": \"existing\", \"provider\": \"s3\",
       \"mountPath\": \"$occupied\", \"mountAtLogin\": false }],
     \"settings\": { \"launchAtLogin\": false, \"unmountAllOnQuit\": false, \"remountOnWake\": false,
                     \"showCacheUsage\": true, \"preferredRclonePath\": \"/usr/local/bin/rclone\" }
   }"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   # Provider: S3 (4th card).
   harness_click "S3 / S3-compatible" || true; sleep 1
+  # Advance to the account step, where the S3 fields exist.
+  harness_click "Continue" || true; sleep 1.5
   # Account: fill the two required fields.
-  harness_fill_field "AKIA" "AKIAHARNESS" || true
+  harness_activate
+  harness_fill_field "AKIA" "AKIAGUITEST" || true
   harness_fill_field "Secret key" "harness-secret" || true
   sleep 0.5
+  harness_state | grep -E "Step [0-9]|text field.*Value|Required" | head -5 || true
   # Continue to options; fill the SAME custom path.
   harness_click "Continue" || true; sleep 1.5
-  harness_fill_field "mounts/drive" "unused" || true # noop guard
+  # Toggle "Custom mount path" ON (1st checkbox), then type the
+  # occupying path into the now-enabled field.
+  harness_click_checkbox 1 || true
+  sleep 0.5
   harness_fill_field "mounts/drive" "$occupied" || true
   sleep 0.5
   local blocked
@@ -68,9 +77,11 @@ flow_u1_dup_path() {
 flow_d1_mount_failure() {
   local app="$1" home="$2" expect="$3"
   seed_base "$home" "/usr/local/bin/rclone"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   harness_click "S3 / S3-compatible" || true; sleep 1
-  harness_fill_field "AKIA" "AKIAHARNESS" || true
+  harness_click "Continue" || true; sleep 1.5
+  harness_activate
+  harness_fill_field "AKIA" "AKIAGUITEST" || true
   harness_fill_field "Secret key" "harness-secret" || true
   sleep 0.5
   harness_click "Continue" || true; sleep 1.5
@@ -97,13 +108,14 @@ flow_d5_missing_section() {
   local app="$1" home="$2" expect="$3"
   # Drive in the store whose remote section does NOT exist in rclone.conf.
   harness_seed_config "$home" "{
+    \"version\": 1,
     \"drives\": [{ \"id\": \"22222222-2222-2222-2222-222222222222\",
       \"name\": \"Ghost Drive\", \"remoteName\": \"ghost\", \"provider\": \"googleDrive\",
       \"mountPath\": \"$home/mnt-ghost\", \"mountAtLogin\": false }],
     \"settings\": { \"launchAtLogin\": false, \"unmountAllOnQuit\": false, \"remountOnWake\": false,
                     \"showCacheUsage\": true, \"preferredRclonePath\": \"/usr/local/bin/rclone\" }
   }"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   # Google Drive card, then the account step shows the picker with ghost.
   harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
   local warned
@@ -123,9 +135,11 @@ flow_d5_missing_section() {
 flow_d9_crypt_test() {
   local app="$1" home="$2" expect="$3"
   seed_base "$home" "/usr/local/bin/rclone"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   harness_click "S3 / S3-compatible" || true; sleep 1
-  harness_fill_field "AKIA" "AKIAHARNESS" || true
+  harness_click "Continue" || true; sleep 1.5
+  harness_activate
+  harness_fill_field "AKIA" "AKIAGUITEST" || true
   harness_fill_field "Secret key" "harness-secret" || true
   sleep 1
   harness_click "Continue" || true; sleep 1.5
@@ -153,7 +167,7 @@ flow_d4_finishing() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
   STUB_AUTHORIZE_DELAY=3 "$stub" --selftest >/dev/null 2>&1 || true
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
   harness_click "Sign in with Google Drive" || true
   sleep 1
@@ -176,7 +190,7 @@ flow_d4_finishing() {
 flow_d6_cancel_orphan() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
   STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
   sleep 8   # token captured, remote being created
@@ -196,7 +210,7 @@ flow_d6_cancel_orphan() {
 flow_d7_cancel_alert() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
-  local pid; pid=$(harness_launch "$app" "$home") || return 1
+  harness_launch "$app" "$home" || return 1
   harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
   STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
   sleep 2

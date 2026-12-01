@@ -30,6 +30,6 @@ scripts/gui-harness/run.sh all --app build/release/OpenMount --expect fixed
   the environment) so `CFFIXED_USER_HOME` applies.
 - The stub `exec`s the real rclone, so process identity (pid) is
   unchanged and the app's adoption signatures keep working.
-- `harness_fill_field` sets AXTextField values directly; SwiftUI
-  bindings fire on set (SwiftUI TextField listens to AX value sets on
-  macOS 26; verified in this repo's harness development).
+- `harness_fill_field` focuses the field and TYPES real keystrokes:
+  SwiftUI TextField bindings do NOT fire from AX set-value (verified
+  on macOS 26), so typing is the only reliable fill.

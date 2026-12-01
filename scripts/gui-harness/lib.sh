@@ -1,14 +1,15 @@
 #!/bin/bash
-# GUI harness library: osascript-based driving of the OpenMount wizard.
-# Every helper targets the "New Connection" window of process OpenMount.
-# Text is verified through the accessibility tree (System Events).
+# GUI harness library: orca (discovery + clicks) + System Events
+# (keystrokes into focused fields). System Events alone cannot read
+# SwiftUI button labels; orca's accessibility bridge can.
 
-# --- process / window -------------------------------------------------------
-
-# The System Events process name equals the executable's FILENAME: a
-# bare build/baseline-OpenMount binary is a different process name than
-# the bundled OpenMount. Set per app before launching.
+# The System Events/orca process name equals the executable's FILENAME.
 HARNESS_PROC="OpenMount"
+HARNESS_PID=""
+# All orca calls address the app by PID: orca's app-name registry is
+# cached and unreliable for freshly-launched bare binaries; pids are
+# always current.
+harness_orca_selector() { echo "pid:${HARNESS_PID:-0}"; }
 harness_set_app() {
   HARNESS_PROC="$(basename "$1")"
 }
@@ -25,53 +26,35 @@ harness_quit_app() {
   kill -9 "$pid" 2>/dev/null
 }
 
-# Launch the app binary DIRECTLY (never `open`: it scrubs the environment)
-# with the isolated home; wait for the wizard window.
+# Launch the app binary DIRECTLY (never `open`: it scrubs the
+# environment) with the isolated home; wait for the wizard window.
 harness_launch() {
   local app="$1" home="$2"
   harness_set_app "$app"
   CFFIXED_USER_HOME="$home" "$app" >/dev/null 2>&1 &
   local pid=$!
+  HARNESS_PID="$pid"
   for _ in $(seq 1 40); do
-    harness_ax "count of windows" | grep -qE "^[1-9]" && { echo "$pid"; return 0; }
+    [ "$(orca computer list-windows --app "$(harness_orca_selector)" --json 2>/dev/null | python3 -c 'import sys,json
+try:
+    d = json.load(sys.stdin)
+    print(len(d.get("result", {}).get("windows", [])))
+except Exception:
+    print(0)')" -ge 1 ] && { echo "$pid"; return 0; }
     sleep 0.5
   done
   echo "ERROR: app window never appeared" >&2
   return 1
 }
 
-# --- accessibility ----------------------------------------------------------
-
-# Run a System Events snippet against the OpenMount process.
-harness_ax() {
-  osascript -e "tell application \"System Events\"
-    tell process \"$HARNESS_PROC\"
-      $1
-    end tell
-  end tell" 2>/dev/null
+# Full accessibility state (elements, labels, values), one per line.
+harness_state() {
+  orca computer get-app-state --app "$(harness_orca_selector)" --no-screenshot 2>/dev/null
 }
 
-# Full text of every window (the wizard), one element per line.
+# The wizard's visible text (labels + values, greppable).
 harness_window_text() {
-  osascript -e 'tell application "System Events"
-    tell process "$HARNESS_PROC"
-      set out to ""
-      repeat with w in windows
-        set elems to entire contents of w
-        repeat with e in elems
-          try
-            set t to (value of e as string)
-            if t is not missing value and t is not "" then set out to out & t & linefeed
-          end try
-          try
-            set d to (description of e as string)
-            if d is not "" then set out to out & d & linefeed
-          end try
-        end repeat
-      end repeat
-      return out
-    end tell
-  end tell' 2>/dev/null
+  harness_state | sed -E 's/^[[:space:]]*[0-9]+ [a-z ]+ ?//' | grep -vE '^(--[]*$|[0-9,\.]+$)'
 }
 
 # Wait until the wizard text contains a string (or timeout).
@@ -85,83 +68,87 @@ harness_wait_text() {
   return 1
 }
 
-# --- interactions -----------------------------------------------------------
-
-# Click the first AXButton whose name/description/value contains the
-# needle. Robust against element-order shifts.
+# Click the button whose accessibility label contains the needle.
+# Snapshots the tree immediately before the click (indices shift on
+# navigation/focus changes).
 harness_click() {
   local needle="$1"
-  osascript -e "tell application \"System Events\"
-    tell process \"$HARNESS_PROC\"
-      repeat with w in windows
-        set elems to entire contents of w
-        repeat with e in elems
-          try
-            if (role of e as string) is \"AXButton\" then
-              set d to ((description of e as string) & \" \" & (name of e as string) & \" \" & (value of e as string))
-              if d contains \"$needle\" then
-                set focused of e to true
-                perform action \"AXPress\" of e
-                return \"clicked\"
-              end if
-            end if
-          end try
-        end repeat
-      end repeat
-    end tell
-  end tell
-  return \"not-found: $needle\"" 2>/dev/null
+  local idx
+  idx=$(harness_state | grep -E "^[[:space:]]*[0-9]+ button" | grep -F "$needle" | head -1 | sed -E 's/^[[:space:]]*([0-9]+).*/\1/')
+  if [ -z "$idx" ]; then
+    echo "not-found: $needle" >&2
+    return 1
+  fi
+  orca computer click --app "$(harness_orca_selector)" --element-index "$idx" --no-screenshot >/dev/null 2>&1
 }
 
-# Type literal text into the currently focused field (brings app frontmost).
-harness_type() {
-  local text="$1"
-  osascript -e "tell application \"System Events\"
-    tell process \"$HARNESS_PROC\"
-      set frontmost to true
-    end tell
-    keystroke \"$text\"
-  end tell" >/dev/null 2>&1
+
+# Bring the app frontmost and let activation settle (the FIRST
+# keystroke typed during activation is lost).
+harness_activate() {
+  osascript -e "tell application \"System Events\" to tell process \"$HARNESS_PROC\" to set frontmost to true" >/dev/null 2>&1
+  sleep 1
 }
 
-# Set a text field by its accessibility placeholder (robust against
-# element-order shifts): find the field whose description mentions the
-# placeholder, focus it, type.
+# Fill a text field by placeholder. The field NUMBER within the main
+# scroll area is derived from orca's element order (orca and System
+# Events enumerate the same AX children); the field is focused via a
+# positional specifier and typed into with real keystrokes (SwiftUI
+# bindings do NOT fire from AX set-value; typing does).
 harness_fill_field() {
   local placeholder="$1" text="$2"
-  osascript -e "tell application \"System Events\"
-    tell process \"$HARNESS_PROC\"
-      set frontmost to true
-      repeat with w in windows
-        set elems to entire contents of w
-        repeat with e in elems
-          try
-            if (role of e as string) is \"AXTextField\" and (description of e as string) contains \"$placeholder\" then
-              set focused of e to true
-              set value of e to \"$text\"
-              return \"filled\"
-            end if
-          end try
-        end repeat
-      end repeat
-    end tell
-  end tell
-  return \"not-found: $placeholder\"" 2>/dev/null
+  local field_k
+  field_k=$(harness_state | grep -E "^[[:space:]]*[0-9]+ (secure )?text field" | grep -nF "$placeholder" | head -1 | cut -d: -f1)
+  if [ -z "$field_k" ]; then
+    echo "not-found: $placeholder" >&2
+    return 1
+  fi
+  local attempt
+  for attempt in 1 2 3; do
+    osascript -e "tell application \"System Events\"
+      tell process \"$HARNESS_PROC\"
+        set frontmost to true
+        delay 0.3
+        set focused of (text field $field_k of scroll area 1 of group 1 of window 1) to true
+        delay 0.2
+        keystroke \"a\" using command down
+        keystroke \"$text\"
+      end tell
+    end tell" >/dev/null 2>&1
+    sleep 0.4
+    # Verify: non-secure fields must show a Value in the tree.
+    if harness_state | grep -E "^[[:space:]]*[0-9]+ text field" | grep -F "$placeholder" | grep -q "Value:"; then
+      return 0
+    fi
+    # Secure fields are always redacted; accept after typing.
+    if harness_state | grep -E "^[[:space:]]*[0-9]+ secure text field" | grep -qF "$placeholder"; then
+      [ "$attempt" -eq 3 ] && return 0
+    fi
+  done
+  echo "fill-failed: $placeholder" >&2
+  return 1
+}
+
+# Click the Nth checkbox in the wizard (1-based, from orca's order).
+harness_click_checkbox() {
+  local n="$1"
+  local idx
+  idx=$(harness_state | grep -E "^[[:space:]]*[0-9]+ checkbox" | sed -n "${n}p" | sed -E 's/^[[:space:]]*([0-9]+).*/\1/')
+  if [ -z "$idx" ]; then
+    echo "no-checkbox-$n" >&2
+    return 1
+  fi
+  orca computer click --app "$(harness_orca_selector)" --element-index "$idx" --no-screenshot >/dev/null 2>&1
+  sleep 0.3
 }
 
 # --- state inspection -------------------------------------------------------
 
-# The isolated store paths.
 harness_store_dir() { echo "$1/Library/Application Support/OpenMount"; }
-
 harness_config_json() { echo "$(harness_store_dir "$1")/config.json"; }
-
-# rclone.conf section names only (never values).
 harness_conf_sections() {
   grep -E "^\[" "$(harness_store_dir "$1")/rclone.conf" 2>/dev/null | tr -d '[]' || true
 }
-
-# Seed the isolated home before launch.
 harness_seed_config() {
   local home="$1" json="$2"
   mkdir -p "$(harness_store_dir "$home")"

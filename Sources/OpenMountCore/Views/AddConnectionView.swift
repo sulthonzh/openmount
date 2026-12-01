@@ -280,6 +280,7 @@ struct AddConnectionView: View {
             }
             return state.reusedRemoteName != nil || missingRequiredFields.isEmpty
         case .options:
+            if mountPathCollisionMessage != nil { return false }
             return VolumeNameSanitizer.sanitize(effectiveVolumeName) != "Drive" || !state.volumeName.isEmpty
         case .encryption:
             if state.cryptEnabled {
@@ -290,6 +291,24 @@ struct AddConnectionView: View {
         case .review:
             return true
         }
+    }
+
+    /// The drive whose mount path collides with this wizard's effective
+    /// mount path (custom or default), if any. A duplicate path would
+    /// make the new drive permanently unmountable - it is blocked here,
+    /// before anything is saved.
+    private var mountPathCollisionMessage: String? {
+        let path = effectiveMountPath
+        guard let conflict = store.conflictingDrive(mountPath: path, excluding: UUID()) else { return nil }
+        return "\(conflict.name) already mounts at \(path). Choose a different folder or drive name."
+    }
+
+    /// The mount path this wizard run will actually use.
+    private var effectiveMountPath: String {
+        if state.useCustomMountPath, !state.customMountPath.trimmingCharacters(in: .whitespaces).isEmpty {
+            return state.customMountPath.trimmingCharacters(in: .whitespaces)
+        }
+        return "/Volumes/\(store.uniqueVolumeName(base: effectiveVolumeName))"
     }
 
     private var effectiveVolumeName: String {
@@ -628,7 +647,7 @@ struct AddConnectionView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 240)
                 }
-                LabeledRow("Custom mount path", footnote: "Leave off to mount under /Volumes (first mount asks for your Mac password once).") {
+                LabeledRow("Custom mount path", footnote: customPathFootnote) {
                     HStack {
                         Toggle("", isOn: $state.useCustomMountPath)
                             .toggleStyle(.checkbox)
@@ -638,6 +657,11 @@ struct AddConnectionView: View {
                             .frame(width: 240)
                             .disabled(!state.useCustomMountPath)
                     }
+                }
+                if let collision = mountPathCollisionMessage {
+                    Label(collision, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundColor(.orange)
                 }
                 LabeledRow("Mount engine", footnote: state.backend.explanation) {
                     Picker("", selection: $state.backend) {
@@ -704,11 +728,12 @@ struct AddConnectionView: View {
         state.vfs.cacheMode.explanation
     }
 
+    private var customPathFootnote: String {
+        "Leave off to mount under /Volumes (first mount asks for your Mac password once)."
+    }
+
     private var mountPathPreview: String {
-        if state.useCustomMountPath, !state.customMountPath.isEmpty {
-            return state.customMountPath
-        }
-        return "/Volumes/\(store.uniqueVolumeName(base: effectiveVolumeName))"
+        effectiveMountPath
     }
 
     // MARK: Step 4 - encryption
@@ -925,6 +950,11 @@ struct AddConnectionView: View {
                 mountPath = state.customMountPath.trimmingCharacters(in: .whitespaces)
             } else {
                 mountPath = "/Volumes/\(volumeName)"
+            }
+            // Defensive re-check (the options step already blocks this;
+            // external state could have changed since).
+            if let conflict = store.conflictingDrive(mountPath: mountPath, excluding: UUID()) {
+                throw WizardError.validation("\(conflict.name) already mounts at \(mountPath). Choose a different folder or drive name.")
             }
 
             var drive = CloudDrive(name: volumeName, remoteName: remoteName, provider: state.provider, mountPath: mountPath)

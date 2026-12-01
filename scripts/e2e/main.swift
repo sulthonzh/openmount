@@ -434,6 +434,45 @@ struct E2ERunner {
             check(false, "D1 section failed: \(error.localizedDescription)")
         }
 
+        // 14. U1 regression: mounting a drive at a sibling's live mount
+        // path fails with a message that NAMES the sibling drive (the
+        // user can fix their settings), never the generic
+        // relaunch/eject guidance for foreign volumes.
+        do {
+            try await rclone.configCreate(name: "e2esrc8", type: "alias", parameters: ["remote": sourceDir.path])
+            try await rclone.configCreate(name: "e2esrc9", type: "alias", parameters: ["remote": sourceDir.path])
+            let mountG = workRoot.appendingPathComponent("mnt-g", isDirectory: true)
+            try fm.createDirectory(at: mountG, withIntermediateDirectories: true)
+
+            var owner = CloudDrive(name: "E2E Owner", remoteName: "e2esrc8", provider: .s3, mountPath: mountG.path)
+            owner.mountAtLogin = false
+            owner.vfs.cacheMode = .writes
+            store.upsert(owner)
+            await mounts.mount(owner)
+            let ownerDeadline = Date().addingTimeInterval(35)
+            while Date() < ownerDeadline && mounts.phase(for: owner.id) != .mounted {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            check(mounts.phase(for: owner.id) == .mounted, "owner drive mounts (test setup)")
+
+            let dup = CloudDrive(name: "E2E Dup", remoteName: "e2esrc9", provider: .s3, mountPath: mountG.path)
+            store.upsert(dup)
+            await mounts.mount(dup)
+            if case .failed(let message) = mounts.phase(for: dup.id) {
+                check(message.contains("E2E Owner") && message.contains("already mounts"),
+                      "duplicate-path mount error names the occupying drive (got: \(message.prefix(120)))")
+            } else {
+                check(false, "duplicate-path mount must fail")
+            }
+            check(mounts.phase(for: owner.id) == .mounted, "the owner drive stays mounted")
+
+            store.remove(driveID: dup.id)
+            try await mounts.deleteDrive(owner)
+            try? await rclone.configDelete(name: "e2esrc9")
+        } catch {
+            check(false, "U1 section failed: \(error.localizedDescription)")
+        }
+
         print(failures.isEmpty ? "E2E: ALL CHECKS PASSED" : "E2E: \(failures.count) CHECK(S) FAILED")
         return failures.isEmpty ? 0 : 1
     }

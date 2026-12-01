@@ -99,8 +99,16 @@ final class MountManager: ObservableObject {
         do {
             // Stale mount check FIRST: listing a stale NFS mount point can
             // block, so never touch the path before we know the target is
-            // clean (reviewer hardening).
+            // clean (reviewer hardening). An OpenMount sibling occupying
+            // the path is named explicitly - the user can fix their drive
+            // settings; only a truly foreign volume gets the
+            // relaunch/eject guidance.
             if await rclone.isMounted(path: drive.mountPath) {
+                if let sibling = store.conflictingDrive(mountPath: drive.mountPath, excluding: drive.id) {
+                    throw RcloneError.unexpectedMountState(
+                        "\(sibling.name) already mounts at \(drive.mountPath). Change this drive's mount folder in its settings, or unmount \(sibling.name) first."
+                    )
+                }
                 throw RcloneError.unexpectedMountState(
                     "Something is already mounted at \(drive.mountPath). If this is a leftover OpenMount mount, relaunch the app to adopt it, or eject it in Finder."
                 )
