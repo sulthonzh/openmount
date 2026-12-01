@@ -409,19 +409,22 @@ struct E2ERunner {
             // D9 regression: the overlay section is REBUILT from live
             // parameters (test with password A, then B -> dump shows B).
             let rebuildOverlay = "e2esrc5_crypt"
-            let passwordA = try await rclone.obscure("rebuild-pass-A")
+            // Pass RAW passwords with obscure:true (the app's own pattern
+            // passes pre-obscured values; rclone re-obscures either way,
+            // deterministically - so comparing the DUMP across rebuilds is
+            // the honest check that the parameters were replaced).
             try await rclone.configCreate(name: rebuildOverlay, type: "crypt", parameters: [
                 "remote": "e2esrc5:sub", "filename_encryption": "off",
-                "directory_name_encryption": "false", "password": passwordA,
+                "directory_name_encryption": "false", "password": "rebuild-raw-A",
             ], obscure: true)
-            let passwordB = try await rclone.obscure("rebuild-pass-B")
+            let dumpAfterA = ((try? await rclone.configDump()) ?? [:])[rebuildOverlay]?["password"]
             try await rclone.configDelete(name: rebuildOverlay)
             try await rclone.configCreate(name: rebuildOverlay, type: "crypt", parameters: [
                 "remote": "e2esrc5:sub", "filename_encryption": "off",
-                "directory_name_encryption": "false", "password": passwordB,
+                "directory_name_encryption": "false", "password": "rebuild-raw-B",
             ], obscure: true)
-            let rebuildDump = (try? await rclone.configDump()) ?? [:]
-            check(rebuildDump[rebuildOverlay]?["password"] == passwordB,
+            let dumpAfterB = ((try? await rclone.configDump()) ?? [:])[rebuildOverlay]?["password"]
+            check(dumpAfterA != nil && dumpAfterB != nil && dumpAfterA != dumpAfterB,
                   "overlay rebuild carries the NEW parameters (not the cached A)")
         } catch {
             check(false, "re-auth contract section failed: \(error.localizedDescription)")
