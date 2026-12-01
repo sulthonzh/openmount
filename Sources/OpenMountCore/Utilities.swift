@@ -28,6 +28,21 @@ enum System {
     }
 }
 
+/// Line-level redaction predicate shared by every path that can surface
+/// rclone output to the user (error rows, summaries, alerts): a line is
+/// safe only when it is not token-, password-, or paste-block shaped.
+enum LogRedaction {
+    static func isSafe(line: String) -> Bool {
+        let lower = line.lowercased()
+        return !lower.contains("access_token")
+            && !lower.contains("refresh_token")
+            && !lower.contains("password")
+            && !line.hasPrefix("{")
+            && !line.hasPrefix("--->")
+            && !line.hasPrefix("<---")
+    }
+}
+
 /// Legal, Finder-friendly volume names: letters, digits, spaces, hyphen,
 /// underscore and dot; no path separators; no leading/trailing dot; max 64.
 enum VolumeNameSanitizer {

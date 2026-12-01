@@ -422,20 +422,51 @@ final class RcloneService: ObservableObject {
     }
 
     /// Waits until the mount appears in the macOS mount table. Fails fast
-    /// when the process dies first (details land in the caller's log ring
-    /// buffer via the tailed log file).
-    func waitForMount(path: String, process: LiveProcess, timeout: TimeInterval) async throws {
+    /// when the process dies first; the failure carries the REAL rclone
+    /// cause, extracted from the mount's log file (the process stdio is
+    /// null by design - F2 invariant - so the log file is the only
+    /// source).
+    func waitForMount(path: String, process: LiveProcess, logFile: URL, timeout: TimeInterval) async throws {
         let normalized = Self.normalizeMountPath(path)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if !process.isRunning {
-                throw RcloneError.mountProcessDied(output: "")
+                throw RcloneError.mountProcessDied(output: Self.failureSummary(fromLog: Self.readLogFile(logFile)))
             }
             if await isMountedRaw(path) { return }
             if await isMountedRaw(normalized) { return }
             try await Task.sleep(nanoseconds: 400_000_000)
         }
         throw RcloneError.mountTimeout(path: path)
+    }
+
+    /// Reads whatever the mount has written to its log file so far.
+    nonisolated static func readLogFile(_ url: URL) -> String {
+        (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    /// Extracts the meaningful failure lines from an rclone log: the
+    /// last few ERROR / CRITICAL / fatal lines, timestamps stripped,
+    /// unsafe (token- or paste-shaped) lines dropped. Empty when the
+    /// log carries no error lines.
+    nonisolated static func failureSummary(fromLog log: String, lines: Int = 3) -> String {
+        var kept: [String] = []
+        for rawLine in log.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(rawLine).trimmingCharacters(in: .whitespaces)
+            guard line.contains("ERROR") || line.contains("CRITICAL") || line.contains("Fatal error") else { continue }
+            guard LogRedaction.isSafe(line: line) else { continue }
+            kept.append(Self.stripLogTimestamp(line))
+        }
+        return kept.suffix(lines).joined(separator: "\n")
+    }
+
+    /// `2026/12/01 09:00:01 ERROR : msg` -> `ERROR : msg`.
+    nonisolated static func stripLogTimestamp(_ line: String) -> String {
+        let pattern = "^\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}\\.?\\d* "
+        if let range = line.range(of: pattern, options: .regularExpression) {
+            return String(line[range.upperBound...])
+        }
+        return line
     }
 
     // MARK: Unmount + mount table

@@ -30,13 +30,7 @@ enum OAuthError: LocalizedError {
     private static func redactedTail(of output: String, lines: Int = 6) -> String {
         let kept = output
             .split(separator: "\n", omittingEmptySubsequences: true)
-            .filter { line in
-                let lower = line.lowercased()
-                return !lower.contains("access_token")
-                    && !lower.contains("refresh_token")
-                    && !line.hasPrefix("{")
-                    && !line.hasPrefix("--->")
-            }
+            .filter { LogRedaction.isSafe(line: String($0)) }
         return kept.suffix(lines).joined(separator: "\n")
     }
 }

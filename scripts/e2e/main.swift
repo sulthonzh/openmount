@@ -409,6 +409,31 @@ struct E2ERunner {
             check(false, "re-auth contract section failed: \(error.localizedDescription)")
         }
 
+        // 13. D1 regression: a mount failure must carry the REAL rclone
+        // cause in the drive row, not a cause-less generic message. A
+        // drive referencing a missing section dies instantly with
+        // rclone's CRITICAL line in its log file.
+        do {
+            let mountF = workRoot.appendingPathComponent("mnt-f", isDirectory: true)
+            try fm.createDirectory(at: mountF, withIntermediateDirectories: true)
+            let ghostDrive = CloudDrive(name: "E2E Ghost", remoteName: "never-created-section", provider: .s3, mountPath: mountF.path)
+            store.upsert(ghostDrive)
+            await mounts.mount(ghostDrive)
+            let ghostDeadline = Date().addingTimeInterval(35)
+            while Date() < ghostDeadline && mounts.phase(for: ghostDrive.id) == .mounting {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            var causeMessage = ""
+            if case .failed(let message) = mounts.phase(for: ghostDrive.id) {
+                causeMessage = message
+            }
+            check(causeMessage.contains("section") || causeMessage.contains("file system"),
+                  "mount failure message carries the rclone cause (got: \(causeMessage.prefix(120)))")
+            store.remove(driveID: ghostDrive.id)
+        } catch {
+            check(false, "D1 section failed: \(error.localizedDescription)")
+        }
+
         print(failures.isEmpty ? "E2E: ALL CHECKS PASSED" : "E2E: \(failures.count) CHECK(S) FAILED")
         return failures.isEmpty ? 0 : 1
     }

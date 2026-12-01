@@ -138,7 +138,7 @@ final class MountManager: ObservableObject {
                 $0.isExternal = false
             }
 
-            try await rclone.waitForMount(path: drive.mountPath, process: spawn.process, timeout: 30)
+            try await rclone.waitForMount(path: drive.mountPath, process: spawn.process, logFile: logFile, timeout: 30)
 
             updateRuntime(id) {
                 $0.phase = .mounted
