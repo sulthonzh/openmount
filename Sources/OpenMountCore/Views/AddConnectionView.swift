@@ -655,6 +655,13 @@ struct AddConnectionView: View {
                 // which account the browser actually picked.
                 finishing = "Saving the sign-in ..."
                 let remoteName = try await ensureRemoteCreated()
+                // A cancel DURING the creation (the onDisappear cleanup
+                // already ran with a nil name) must not leave the freshly
+                // created section as an orphan holding a live token.
+                if cancelled {
+                    try? await rclone.configDelete(name: remoteName)
+                    return
+                }
 
                 finishing = "Identifying the account ..."
                 state.accountLabel = await AccountIdentityResolver.resolve(

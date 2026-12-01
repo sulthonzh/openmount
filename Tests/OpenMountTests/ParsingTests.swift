@@ -288,6 +288,21 @@ struct ParsingTests {
         #expect(!summary.contains("failure number 1"))
     }
 
+    // MARK: log redaction (shaped-only password matching)
+
+    @Test func logRedactionKeepsAuthMethodTextButRedactsSecrets() {
+        // rclone's SSH auth failure names the attempted methods - the
+        // cause a user NEEDS to see; only value-shaped secrets go.
+        #expect(LogRedaction.isSafe(line: "2026/12/01 ERROR : ssh: attempted methods [none password]"))
+        #expect(LogRedaction.isSafe(line: "ERROR: invalid_grant: refresh token expired"))
+        // Value-shaped secrets are redacted.
+        #expect(!LogRedaction.isSafe(line: "ERROR: password=hunter2 rejected"))
+        #expect(!LogRedaction.isSafe(line: "ERROR: password: hunter2 rejected"))
+        #expect(!LogRedaction.isSafe(line: "{\"password\":\"secret\"}"))
+        #expect(!LogRedaction.isSafe(line: "access_token=ya29.abc"))
+        #expect(!LogRedaction.isSafe(line: "--->"))
+    }
+
     // MARK: OneDrive drive discovery (required, not best-effort)
 
     @Test func parseOneDriveDriveFromMeDriveResponse() {

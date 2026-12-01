@@ -254,35 +254,35 @@ flow_d4_finishing() {
 flow_d6_cancel_orphan() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
-  export STUB_AUTHORIZE_DELAY=3
+  export STUB_AUTHORIZE_DELAY=2 STUB_CONFIG_DELAY=4
   harness_launch "$app" "$home" || return 1
-  unset STUB_AUTHORIZE_DELAY
+  unset STUB_AUTHORIZE_DELAY STUB_CONFIG_DELAY
   harness_click "Google Drive, Personal and Shared" || true; sleep 1
   harness_click "Continue" || true; sleep 1.5
   harness_click "Sign in with Google Drive" >/dev/null || { echo "D6: sign-in button not found"; harness_quit_app; return 1; }
-  # Cancel DURING the sign-in: wait for the waiting state, then cancel.
-  harness_wait_text "Waiting for you" 8 || true
+  # Wait for the token (the pane flips to Signed in), then cancel WHILE
+  # the remote creation is still in its 4s delay - the exact race.
+  harness_wait_text "Signed in" 15 || { echo "D6: sign-in never completed"; harness_quit_app; return 1; }
   sleep 0.5
-  # Cancel the sign-in first (kills the stub), then the header Cancel
-  # (dismisses the wizard). Either order works; both are user paths.
-  harness_click "Cancel sign-in" >/dev/null || true
-  sleep 1
   harness_click "Cancel" >/dev/null || true
-  # A successful cancel dismisses the wizard (the window vanishes, and
-  # orca may error as it disappears). Verify by the outcome, not the
-  # click's exit code: the wizard must be GONE or still waiting.
-  sleep 2
+  # The stub's delayed config-create finishes even after dismissal
+  # (that IS the orphan race); wait past it, then check.
+  sleep 8
   local wizard_gone
-  if harness_state | grep -q "Choose a provider\|Step [0-9]"; then wizard_gone=no; else wizard_gone=yes; fi
+  if harness_state | grep -q "Step [0-9]"; then wizard_gone=no; else wizard_gone=yes; fi
   harness_quit_app
-  # The cancel happened (wizard gone OR an alert sheet is showing).
-  # The assertion: no orphan section in rclone.conf after the cancel.
+  # The assertion: no orphan google-drive section in rclone.conf after
+  # cancelling a wizard whose sign-in already created the remote.
   local sections; sections=$(harness_conf_sections "$home")
   local orphan
   echo "$sections" | grep -qE "google-drive" && orphan=yes || orphan=no
-  [ "$orphan" = no ] && { echo "D6 (expect $expect): no orphan section after cancel (wizard_gone=$wizard_gone)"; return 0; }
-  [ "$expect" = fixed ] && { echo "D6 fixed: orphan left: $sections"; return 1; }
-  echo "D6 baseline: orphan section (reproduced)"; return 0
+  echo "D6 debug: sections=[$sections] orphan=$orphan wizard_gone=$wizard_gone"
+  [ "$expect" = fixed ] && {
+    [ "$orphan" = no ] && [ "$wizard_gone" = yes ] && { echo "D6 fixed: cancel cleaned up the created remote"; return 0; }
+    echo "D6 fixed: orphan=$orphan wizard_gone=$wizard_gone"; return 1
+  }
+  [ "$orphan" = yes ] && { echo "D6 baseline: orphan section after cancel (reproduced)"; return 0; }
+  echo "D6 baseline: clean (not reproduced)"; return 1
 }
 
 # ---------------------------------------------------------------------------

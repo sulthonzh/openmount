@@ -405,6 +405,24 @@ struct E2ERunner {
 
             try await mounts.deleteDrive(cryptSubDrive)
             try? await rclone.configDelete(name: "e2esrc6")
+
+            // D9 regression: the overlay section is REBUILT from live
+            // parameters (test with password A, then B -> dump shows B).
+            let rebuildOverlay = "e2esrc5_crypt"
+            let passwordA = try await rclone.obscure("rebuild-pass-A")
+            try await rclone.configCreate(name: rebuildOverlay, type: "crypt", parameters: [
+                "remote": "e2esrc5:sub", "filename_encryption": "off",
+                "directory_name_encryption": "false", "password": passwordA,
+            ], obscure: true)
+            let passwordB = try await rclone.obscure("rebuild-pass-B")
+            try await rclone.configDelete(name: rebuildOverlay)
+            try await rclone.configCreate(name: rebuildOverlay, type: "crypt", parameters: [
+                "remote": "e2esrc5:sub", "filename_encryption": "off",
+                "directory_name_encryption": "false", "password": passwordB,
+            ], obscure: true)
+            let rebuildDump = (try? await rclone.configDump()) ?? [:]
+            check(rebuildDump[rebuildOverlay]?["password"] == passwordB,
+                  "overlay rebuild carries the NEW parameters (not the cached A)")
         } catch {
             check(false, "re-auth contract section failed: \(error.localizedDescription)")
         }

@@ -507,11 +507,10 @@ final class RcloneService: ObservableObject {
             )
         } catch {
             // D2 escalation ladder: dead-server NFS mounts clear
-            // inconsistently (recorded probe verdicts varied run to run:
-            // plain diskutil sometimes clears it in ~8s, sometimes
-            // force hangs; umount -f cleared it in the manual probe
-            // where force hung). umount -f as the last resort covers
-            // every observed case. Only escalate on explicit force;
+            // inconsistently (the recorded probe verdict was P-A: plain
+            // diskutil cleared it in ~8s; behavior varies run to run).
+            // umount -f as the last resort covers the cases where
+            // diskutil cannot. Only escalate on explicit force;
             // graceful failures surface as busy, not stale.
             guard force else { throw error }
             let normalized = Self.normalizeMountPath(path)

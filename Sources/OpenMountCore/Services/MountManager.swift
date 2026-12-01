@@ -373,15 +373,16 @@ final class MountManager: ObservableObject {
         // Only force-clean a path that is actually ours: a foreign volume
         // occupying the drive's path must survive drive deletion
         // untouched, and the drive is still removed (round-3 invariant).
-        var ladderRan = false
         if await rclone.isMounted(path: drive.mountPath) {
+            // Ownership: a mounted phase, a live pid, or a RECORDED pid
+            // whose exit watcher already flipped the phase (the entry
+            // is still ours even in .failed).
             var ownsLiveMount = current.isMountedLike
             if !ownsLiveMount {
                 let pids = await rclone.findRclonePids(drive: drive)
-                ownsLiveMount = !pids.isEmpty
+                ownsLiveMount = !pids.isEmpty || runtime(for: drive.id).pid != nil
             }
             if ownsLiveMount {
-                ladderRan = true
                 _ = try? await rclone.unmountVolume(at: drive.mountPath, force: true)
                 // D2: OUR mount survived the escalation ladder (stale
                 // NFS entry) - refuse removal; the next same-name add
