@@ -953,15 +953,18 @@ struct AddConnectionView: View {
         }
     }
 
-    /// Creates (idempotently) the crypt overlay section for this wizard
-    /// run, used by BOTH Test Connection and save() so the test
-    /// exercises exactly what will be mounted (D9). The subfolder lives
-    /// inside the overlay: the crypt section wraps base:subpath, the
-    /// drive mounts the overlay itself. One overlay per drive: the name
-    /// is stored on the drive so a second encrypted drive on the same
-    /// account remote never overwrites this one's overlay.
+    /// Creates (idempotently by NAME, always fresh by CONTENT) the crypt
+    /// overlay section for this wizard run, used by BOTH Test Connection
+    /// and save() so the test exercises exactly what will be mounted
+    /// (D9). The name is allocated once and kept stable (the drive
+    /// stores it; cancel-cleanup needs it), but the section is REBUILT
+    /// from live wizard state on every call - a password or folder
+    /// change after a Test Connection must not leave the drive mounting
+    /// the OLD overlay. The subfolder lives inside the overlay: the
+    /// crypt section wraps base:subpath, the drive mounts the overlay
+    /// itself.
     private func ensureCryptOverlayCreated(baseRemoteName: String) async throws -> String {
-        if let existing = state.createdCryptRemoteName { return existing }
+        let overlayName = state.createdCryptRemoteName ?? store.uniqueCryptRemoteName(remoteName: baseRemoteName)
         let basePath = baseRemoteName + ":" + (sanitizedWizardRemotePath ?? "")
         var cryptParameters: [String: String] = [
             "remote": basePath,
@@ -972,11 +975,12 @@ struct AddConnectionView: View {
         if state.cryptUseSalt, !state.cryptSalt.isEmpty {
             cryptParameters["password2"] = try await rclone.obscure(state.cryptSalt)
         }
-        let overlayName = store.uniqueCryptRemoteName(remoteName: baseRemoteName)
-        // Idempotent: a leftover overlay from a previous wizard run
-        // under the same name would collide; delete then create.
+        // Always delete-then-create: the section may exist from an
+        // earlier Test Connection with STALE parameters (reviewer
+        // finding: password/folder changes after a test must not leave
+        // the saved drive mounting the old overlay).
         if await rclone.remoteExists(name: overlayName) {
-            try? await rclone.configDelete(name: overlayName)
+            try await rclone.configDelete(name: overlayName)
         }
         try await rclone.configCreate(
             name: overlayName,

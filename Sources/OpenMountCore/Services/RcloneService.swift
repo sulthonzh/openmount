@@ -506,10 +506,13 @@ final class RcloneService: ObservableObject {
                 "Could not unmount \(path): \(RcloneError.tail(of: outcome.stderr, lines: 2))"
             )
         } catch {
-            // D2 escalation ladder: a dead-server NFS mount can hang or
-            // defeat diskutil entirely (live probe: diskutil force hung;
-            // umount -f cleared it instantly). Only escalate on explicit
-            // force; graceful failures surface as busy, not stale.
+            // D2 escalation ladder: dead-server NFS mounts clear
+            // inconsistently (recorded probe verdicts varied run to run:
+            // plain diskutil sometimes clears it in ~8s, sometimes
+            // force hangs; umount -f cleared it in the manual probe
+            // where force hung). umount -f as the last resort covers
+            // every observed case. Only escalate on explicit force;
+            // graceful failures surface as busy, not stale.
             guard force else { throw error }
             let normalized = Self.normalizeMountPath(path)
             Log.mount.info("diskutil force failed for \(path, privacy: .public); escalating to umount -f")

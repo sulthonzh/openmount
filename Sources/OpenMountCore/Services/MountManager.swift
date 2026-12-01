@@ -106,7 +106,7 @@ final class MountManager: ObservableObject {
             if await rclone.isMounted(path: drive.mountPath) {
                 if let sibling = store.conflictingDrive(mountPath: drive.mountPath, excluding: drive.id) {
                     throw RcloneError.unexpectedMountState(
-                        "\(sibling.name) already mounts at \(drive.mountPath). Change this drive's mount folder in its settings, or unmount \(sibling.name) first."
+                        "\(sibling.name) already mounts at \(drive.mountPath). Remove and re-add this drive with a different mount folder, or unmount \(sibling.name) first."
                     )
                 }
                 throw RcloneError.unexpectedMountState(
@@ -371,7 +371,9 @@ final class MountManager: ObservableObject {
             await unmount(drive, force: force)
         }
         // Only force-clean a path that is actually ours: a foreign volume
-        // occupying the drive's path must survive drive deletion untouched.
+        // occupying the drive's path must survive drive deletion
+        // untouched, and the drive is still removed (round-3 invariant).
+        var ladderRan = false
         if await rclone.isMounted(path: drive.mountPath) {
             var ownsLiveMount = current.isMountedLike
             if !ownsLiveMount {
@@ -379,17 +381,18 @@ final class MountManager: ObservableObject {
                 ownsLiveMount = !pids.isEmpty
             }
             if ownsLiveMount {
+                ladderRan = true
                 _ = try? await rclone.unmountVolume(at: drive.mountPath, force: true)
+                // D2: OUR mount survived the escalation ladder (stale
+                // NFS entry) - refuse removal; the next same-name add
+                // would fail forever otherwise. Foreign volumes never
+                // reach this branch.
+                if await rclone.isMounted(path: drive.mountPath) {
+                    throw RcloneError.unexpectedMountState(
+                        "\(drive.name) could not be fully unmounted from \(drive.mountPath) (stale mount). Eject it in Finder or restart the Mac, then remove the drive again."
+                    )
+                }
             }
-        }
-        // D2: never leave a stale mount behind - re-check after the
-        // escalation ladder and refuse to remove the drive if the volume
-        // is still occupying the path (the next add of the same name
-        // would fail forever). The user ejects in Finder or restarts.
-        if await rclone.isMounted(path: drive.mountPath) {
-            throw RcloneError.unexpectedMountState(
-                "\(drive.name) could not be fully unmounted from \(drive.mountPath) (stale mount). Eject it in Finder or restart the Mac, then remove the drive again."
-            )
         }
         // The base remote is one account's sign-in and may be shared by
         // several drives (multi-account setups mount one account more

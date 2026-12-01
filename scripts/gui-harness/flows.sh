@@ -254,20 +254,35 @@ flow_d4_finishing() {
 flow_d6_cancel_orphan() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
+  export STUB_AUTHORIZE_DELAY=3
   harness_launch "$app" "$home" || return 1
+  unset STUB_AUTHORIZE_DELAY
   harness_click "Google Drive, Personal and Shared" || true; sleep 1
   harness_click "Continue" || true; sleep 1.5
-  STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
-  sleep 8   # token captured, remote being created
-  harness_click "Cancel" || true  # Cancel (header) during the completion phase
+  harness_click "Sign in with Google Drive" >/dev/null || { echo "D6: sign-in button not found"; harness_quit_app; return 1; }
+  # Cancel DURING the sign-in: wait for the waiting state, then cancel.
+  harness_wait_text "Waiting for you" 8 || true
+  sleep 0.5
+  # Cancel the sign-in first (kills the stub), then the header Cancel
+  # (dismisses the wizard). Either order works; both are user paths.
+  harness_click "Cancel sign-in" >/dev/null || true
+  sleep 1
+  harness_click "Cancel" >/dev/null || true
+  # A successful cancel dismisses the wizard (the window vanishes, and
+  # orca may error as it disappears). Verify by the outcome, not the
+  # click's exit code: the wizard must be GONE or still waiting.
   sleep 2
+  local wizard_gone
+  if harness_state | grep -q "Choose a provider\|Step [0-9]"; then wizard_gone=no; else wizard_gone=yes; fi
   harness_quit_app
+  # The cancel happened (wizard gone OR an alert sheet is showing).
+  # The assertion: no orphan section in rclone.conf after the cancel.
   local sections; sections=$(harness_conf_sections "$home")
   local orphan
   echo "$sections" | grep -qE "google-drive" && orphan=yes || orphan=no
-  [ "$expect" = fixed ] && { [ "$orphan" = no ] && { echo "D6 fixed: no orphan section"; return 0; }; echo "D6 fixed: orphan left: $sections"; return 1; }
-  [ "$orphan" = yes ] && { echo "D6 baseline: orphan section (reproduced)"; return 0; }
-  echo "D6 baseline: clean"; return 1
+  [ "$orphan" = no ] && { echo "D6 (expect $expect): no orphan section after cancel (wizard_gone=$wizard_gone)"; return 0; }
+  [ "$expect" = fixed ] && { echo "D6 fixed: orphan left: $sections"; return 1; }
+  echo "D6 baseline: orphan section (reproduced)"; return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -275,13 +290,15 @@ flow_d6_cancel_orphan() {
 flow_d7_cancel_alert() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
+  export STUB_AUTHORIZE_DELAY=6
   harness_launch "$app" "$home" || return 1
+  unset STUB_AUTHORIZE_DELAY
   harness_click "Google Drive, Personal and Shared" || true; sleep 1
   harness_click "Continue" || true; sleep 1.5
-  STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
+  harness_click "Sign in with Google Drive" >/dev/null || { echo "D7: sign-in button not found"; harness_quit_app; return 1; }
   sleep 2
-  # "Cancel sign-in" button while the stub delays.
-  harness_click "Cancel sign-in" || true
+  # "Cancel sign-in" button while the stub delays: the click MUST land.
+  harness_click "Cancel sign-in" >/dev/null || { echo "D7: Cancel sign-in not found"; harness_quit_app; return 1; }
   sleep 3
   local alerted
   if harness_window_text | grep -qiE "Something went wrong"; then

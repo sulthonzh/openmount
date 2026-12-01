@@ -34,9 +34,16 @@ enum System {
 enum LogRedaction {
     static func isSafe(line: String) -> Bool {
         let lower = line.lowercased()
+        // Secret-SHAPED matches only: the bare word "password" appears
+        // in rclone's legit error text (SSH auth failures list "attempted
+        // methods [none password]"), which is exactly the cause a user
+        // needs to see. Values-shaped keys (password=, "password":)
+        // stay redacted.
         return !lower.contains("access_token")
             && !lower.contains("refresh_token")
-            && !lower.contains("password")
+            && !lower.contains("password=")
+            && !lower.contains("password: ")
+            && !lower.contains("\"password\"")
             && !line.hasPrefix("{")
             && !line.hasPrefix("--->")
             && !line.hasPrefix("<---")

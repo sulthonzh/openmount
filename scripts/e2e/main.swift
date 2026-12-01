@@ -473,6 +473,57 @@ struct E2ERunner {
             check(false, "U1 section failed: \(error.localizedDescription)")
         }
 
+        // 15. D2 regression: SIGKILL the mount's rclone (worst-case stale
+        // NFS entry), delete the drive, and the mount table MUST be clean
+        // afterwards (the diskutil -> umount -f ladder), or deleteDrive
+        // must REFUSE with the stale-mount message - never silently
+        // leave the entry that blocks the next same-name add.
+        do {
+            try await rclone.configCreate(name: "e2esrc10", type: "alias", parameters: ["remote": sourceDir.path])
+            let mountH = workRoot.appendingPathComponent("mnt-h", isDirectory: true)
+            try fm.createDirectory(at: mountH, withIntermediateDirectories: true)
+            var staleDrive = CloudDrive(name: "E2E Stale", remoteName: "e2esrc10", provider: .s3, mountPath: mountH.path)
+            staleDrive.mountAtLogin = false
+            staleDrive.vfs.cacheMode = .writes
+            store.upsert(staleDrive)
+            await mounts.mount(staleDrive)
+            let staleDeadline = Date().addingTimeInterval(35)
+            while Date() < staleDeadline && mounts.phase(for: staleDrive.id) != .mounted {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            check(mounts.phase(for: staleDrive.id) == .mounted, "stale-test drive mounts (setup)")
+            if let pid = mounts.runtime(for: staleDrive.id).pid {
+                // Worst case: SIGKILL the server; the NFS entry usually
+                // goes stale, but macOS sometimes self-cleans it (the
+                // probe recorded both). Either way the drive removal must
+                // end with a CLEAN table or a surfaced refusal.
+                Shell.signal(pid: pid, SIGKILL)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let wentStale = await rclone.isMounted(path: mountH.path)
+                check(true, "SIGKILL settled (stale: \(wentStale))")
+                do {
+                    try await mounts.deleteDrive(staleDrive)
+                    let cleaned = !(await rclone.isMounted(path: mountH.path))
+                    check(cleaned, "deleteDrive cleared the stale mount (ladder worked)")
+                } catch {
+                    // The refusal path is equally correct (when the entry
+                    // went stale): the message must name it.
+                    let message = error.localizedDescription
+                    check(message.contains("stale") || message.contains("unmounted"),
+                          "deleteDrive refused with the stale-mount message (got: \(message.prefix(80)))")
+                    // Cleanup for the summary.
+                    _ = try? await rclone.unmountVolume(at: mountH.path, force: true)
+                    _ = try? await Shell.run("/sbin/umount", ["-f", RcloneService.normalizeMountPath(mountH.path)], timeout: 15)
+                    store.remove(driveID: staleDrive.id)
+                }
+            } else {
+                check(false, "stale-test setup: no pid to kill")
+            }
+            try? await rclone.configDelete(name: "e2esrc10")
+        } catch {
+            check(false, "D2 section failed: \(error.localizedDescription)")
+        }
+
         print(failures.isEmpty ? "E2E: ALL CHECKS PASSED" : "E2E: \(failures.count) CHECK(S) FAILED")
         return failures.isEmpty ? 0 : 1
     }

@@ -50,6 +50,10 @@ final class OAuthService: ObservableObject {
     @Published private(set) var phase: Phase = .idle
 
     private var current: LiveProcess?
+    /// Set by cancel() so a process exit WITHOUT a token can be
+    /// classified as an intentional cancel (output-text matching is
+    /// unreliable: a SIGTERM'd rclone often prints nothing at all).
+    private var cancelRequested = false
 
     /// Blocking call: returns the raw token JSON (to be stored via
     /// `rclone config create <name> <type> token=<json>`). Only one
@@ -59,6 +63,7 @@ final class OAuthService: ObservableObject {
     func authorize(provider: ProviderKind, rclone: RcloneService) async throws -> String {
         let binary = try rclone.requireBinary()
         guard current == nil else { throw OAuthError.busy }
+        cancelRequested = false
         // rclone's built-in OAuth client uses a FIXED redirect port
         // (127.0.0.1:53682); an orphaned authorize from a previous app
         // session holds it and every new sign-in dies with
@@ -84,7 +89,7 @@ final class OAuthService: ObservableObject {
         }
 
         guard let token = RcloneService.parseAuthorizeToken(output: output) else {
-            if processWasCancelled(output) {
+            if processWasCancelled(output) || cancelRequested {
                 phase = .failed("Sign-in cancelled.")
                 throw OAuthError.cancelled
             }
@@ -97,6 +102,7 @@ final class OAuthService: ObservableObject {
     }
 
     func cancel() {
+        cancelRequested = true
         current?.terminate()
     }
 

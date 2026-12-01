@@ -19,7 +19,7 @@ services:
     container_name: openmount-s3
     command: serve s3 /data --addr :9000 --auth-key openmount,openmount-dev-secret
     ports:
-      - "9000:9000"
+      - "100.116.88.76:9000:9000"
     volumes:
       - openmount-s3-data:/data
     restart: unless-stopped
@@ -29,7 +29,7 @@ services:
     container_name: openmount-sftp
     command: serve sftp /data --addr :2222 --user foo --pass pass
     ports:
-      - "2222:2222"
+      - "100.116.88.76:2222:2222"
     volumes:
       - openmount-sftp-data:/data
     restart: unless-stopped
