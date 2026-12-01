@@ -45,8 +45,10 @@ enum RcloneError: LocalizedError {
         case .connectionFailed(_, let output):
             return "Connection test failed: \(RcloneError.tail(of: output))"
         case .mountProcessDied(let output):
-            let tail = RcloneError.tail(of: output)
-            return "rclone exited before the mount completed.\(tail.isEmpty ? "" : "\n" + tail)"
+            let tail = RcloneError.tail(of: output, lines: 2)
+            return tail.isEmpty
+                ? "rclone exited before the mount completed."
+                : "Mount failed: \(tail)"
         case .mountTimeout(let path):
             return "Timed out waiting for the mount to appear at \(path)."
         case .unexpectedMountState(let message):
@@ -275,6 +277,18 @@ final class RcloneService: ObservableObject {
         }
     }
 
+    /// The tail of a failed `lsd` on the remote, for mount failures whose
+    /// log carried no cause (rclone died before logging). Redacted, short.
+    func connectionFailureReason(remote: String) async -> String? {
+        guard let outcome = try? await runRclone(["--config", configURL.path, "lsd", remote, "--max-depth", "1"], timeout: 15),
+              !outcome.succeeded else { return nil }
+        let lines = outcome.stderr
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .filter { !$0.hasPrefix("Usage:") && !$0.contains("Flags:") && LogRedaction.isSafe(line: String($0)) }
+        guard let last = lines.last else { return nil }
+        return String(last)
+    }
+
     /// Best-effort account identity for a configured remote, via rclone's
     /// own `config userinfo`. Only some backends implement the feature
     /// (jottacloud, seafile, ...); drive/onedrive/dropbox do not - the
@@ -425,7 +439,9 @@ final class RcloneService: ObservableObject {
     /// when the process dies first; the failure carries the REAL rclone
     /// cause, extracted from the mount's log file (the process stdio is
     /// null by design - F2 invariant - so the log file is the only
-    /// source).
+    /// source). On timeout the log summary is attached too: a mount that
+    /// never appears is almost always an auth/provider error rclone is
+    /// retrying, and the log names it.
     func waitForMount(path: String, process: LiveProcess, logFile: URL, timeout: TimeInterval) async throws {
         let normalized = Self.normalizeMountPath(path)
         let deadline = Date().addingTimeInterval(timeout)
@@ -437,7 +453,10 @@ final class RcloneService: ObservableObject {
             if await isMountedRaw(normalized) { return }
             try await Task.sleep(nanoseconds: 400_000_000)
         }
-        throw RcloneError.mountTimeout(path: path)
+        let summary = Self.failureSummary(fromLog: Self.readLogFile(logFile))
+        throw RcloneError.unexpectedMountState(
+            "Timed out waiting for the mount to appear at \(path).\(summary.isEmpty ? "" : "\n" + summary)"
+        )
     }
 
     /// Reads whatever the mount has written to its log file so far.

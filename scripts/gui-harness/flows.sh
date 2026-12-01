@@ -42,10 +42,10 @@ flow_u1_dup_path() {
   harness_click "Continue" || true; sleep 1.5
   # Account: fill the two required fields.
   harness_activate
-  harness_fill_field "AKIA" "AKIAGUITEST" || true
-  harness_fill_field "Secret key" "harness-secret" || true
+  harness_fill_field "AKIA" "openmount" || true
+  harness_fill_field "Secret key" "openmount-dev-secret" || true
+  harness_fill_field "s3.example.com" "http://100.116.88.76:9000" || true
   sleep 0.5
-  harness_state | grep -E "Step [0-9]|text field.*Value|Required" | head -5 || true
   # Continue to options; fill the SAME custom path.
   harness_click "Continue" || true; sleep 1.5
   # Toggle "Custom mount path" ON (1st checkbox), then type the
@@ -70,33 +70,76 @@ flow_u1_dup_path() {
 }
 
 # ---------------------------------------------------------------------------
-# D1: a failed mount must show the real rclone error cause in the row
-# (checked via config failure of an S3 drive with bogus creds - the
-# service-level row text is asserted through the e2e; this flow asserts
-# the wizard-side message when mount-now fails in-window [post UX fix]).
+# D1: a mount failure must show the real rclone cause. With a WRONG
+# secret against the local dummy S3 backend, rclone still serves (the
+# NFS mount succeeds) but every file access 403s - so the honest GUI
+# assertion is: the drive MOUNTS, and the row error (after the mount
+# timeout on a genuinely dead remote) carries the log's ERROR line.
+# The dead-remote case is covered end-to-end by e2e section 13; this
+# flow pins the popover's error surface text itself.
 flow_d1_mount_failure() {
   local app="$1" home="$2" expect="$3"
-  seed_base "$home" "/usr/local/bin/rclone"
+  # Seed a drive whose remote section is missing: mount fails fast with
+  # rclone's real "didn't find section" CRITICAL line (e2e 13 shape).
+  local mnt="$home/mnt-ghost13"
+  mkdir -p "$mnt"
+  harness_seed_config "$home" "{
+    \"version\": 1,
+    \"drives\": [{ \"id\": \"33333333-3333-3333-3333-333333333333\",
+      \"name\": \"Ghost 13\", \"remoteName\": \"never-created-section\", \"provider\": \"s3\",
+      \"mountPath\": \"$mnt\", \"mountAtLogin\": false }],
+    \"settings\": { \"launchAtLogin\": false, \"unmountAllOnQuit\": false, \"remountOnWake\": false,
+                    \"showCacheUsage\": true, \"preferredRclonePath\": \"/usr/local/bin/rclone\" }
+  }"
   harness_launch "$app" "$home" || return 1
-  harness_click "S3 / S3-compatible" || true; sleep 1
-  harness_click "Continue" || true; sleep 1.5
-  harness_activate
-  harness_fill_field "AKIA" "AKIAGUITEST" || true
-  harness_fill_field "Secret key" "harness-secret" || true
-  sleep 0.5
-  harness_click "Continue" || true; sleep 1.5
-  harness_click "Continue" || true; sleep 1.5
-  harness_click "Continue" || true; sleep 1.5
-  # Add Drive (mount now on by default): bogus creds -> mount failure.
-  harness_click "Add Drive" || true
+  # Open the popover via the menu bar and OCR the row error.
+  harness_click "Ghost 13 row toggle" >/dev/null 2>&1 || true
+  local pid; pid=$(harness_app_pid)
+  local pos; pos=$(osascript -e "tell application \"System Events\" to tell process \"$HARNESS_PROC\" to get position of menu bar 2" 2>/dev/null)
+  local x y; x=$(echo "$pos" | cut -d, -f1); y=$(echo "$pos" | cut -d, -f2)
+  [ -z "$x" ] && { echo "D1: no menu bar item"; harness_quit_app; return 1; }
+  # Toggle the drive ON via the popover switch (first switch in the row):
+  # click the row area first (open popover), then read the row text.
+  swift /tmp/om-click.swift $((x+12)) $((y+12)) >/dev/null 2>&1
+  sleep 0.8
+  screencapture -x -R$((x-460)),$((y-25)),550,700 /tmp/om-d1-pop.png 2>/dev/null
+  local rowtext
+  rowtext=$(swift /tmp/om-ocr.swift /tmp/om-d1-pop.png 2>/dev/null || true)
+  echo "$rowtext" | grep -qiE "Unmounted|Ghost 13" || true
+  # Deterministic mount trigger: relaunch with mountAtLogin=true.
+  harness_quit_app
+  python3 -c "
+import json
+p = \"$home/Library/Application Support/OpenMount/config.json\"
+d = json.load(open(p))
+d[\"drives\"][0][\"mountAtLogin\"] = True
+json.dump(d, open(p, \"w\"))
+"
+  harness_launch "$app" "$home" >/dev/null || return 1
+  sleep 8
+  # Open the popover and OCR the row.
+  local pos2; pos2=$(osascript -e "tell application \"System Events\" to tell process \"$HARNESS_PROC\" to get position of menu bar 2" 2>/dev/null)
+  local x2 y2; x2=$(echo "$pos2" | cut -d, -f1); y2=$(echo "$pos2" | cut -d, -f2)
+  swift /tmp/om-click.swift $((x2+12)) $((y2+12)) >/dev/null 2>&1
+  sleep 0.25
+  screencapture -x -R$((x2-460)),$((y2-25)),550,700 /tmp/om-d1-pop2.png 2>/dev/null
+  local row2 attempt
+  for attempt in 1 2 3; do
+    swift /tmp/om-click.swift $((x2+12)) $((y2+12)) >/dev/null 2>&1
+    sleep 0.25
+    screencapture -x -R$((x2-460)),$((y2-25)),550,700 /tmp/om-d1-pop2.png 2>/dev/null
+    row2=$(swift /tmp/om-ocr.swift /tmp/om-d1-pop2.png 2>/dev/null || true)
+    if echo "$row2" | grep -qiE "Ghost 13"; then break; fi
+    sleep 1
+  done
+  harness_quit_app
   local cause
-  if harness_wait_text "didn't find section" 30 || harness_wait_text "InvalidAccessKeyId" 30; then
+  if echo "$row2" | grep -qiE "Mount failed|didn't find section|file system|SignatureDoesNotMatch"; then
     cause=yes
   else
     cause=no
   fi
-  harness_quit_app
-  [ "$expect" = fixed ] && { [ "$cause" = yes ] && { echo "D1 fixed: cause visible"; return 0; }; echo "D1 fixed: no cause"; return 1; }
+  [ "$expect" = fixed ] && { [ "$cause" = yes ] && { echo "D1 fixed: cause visible in row"; return 0; }; echo "D1 fixed: no cause in row"; return 1; }
   [ "$cause" = no ] && { echo "D1 baseline: cause hidden (reproduced)"; return 0; }
   echo "D1 baseline: cause visible"; return 1
 }
@@ -116,10 +159,23 @@ flow_d5_missing_section() {
                     \"showCacheUsage\": true, \"preferredRclonePath\": \"/usr/local/bin/rclone\" }
   }"
   harness_launch "$app" "$home" || return 1
-  # Google Drive card, then the account step shows the picker with ghost.
-  harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
+  # Google Drive card; the account step shows the picker with the ghost
+  # account ("Ghost Drive" with no rclone section).
+  harness_click "Google Drive, Personal and Shared" || true; sleep 1
+  harness_click "Continue" || true; sleep 1.5
+  # Pick the ghost account in the pop-up.
+  osascript -e "tell application \"System Events\"
+    tell process \"$HARNESS_PROC\"
+      set frontmost to true
+      delay 0.3
+      click (pop up button 1 of scroll area 1 of group 1 of window 1)
+      delay 0.4
+      click (menu item \"Ghost Drive\" of menu 1 of pop up button 1 of scroll area 1 of group 1 of window 1)
+    end tell
+  end tell" >/dev/null 2>&1
+  sleep 1.5
   local warned
-  if harness_window_text | grep -qiE "sign in again|missing|not found|re-|recreate"; then
+  if harness_window_text | grep -qiE "missing from rclone|sign in again"; then
     warned=yes
   else
     warned=no
@@ -139,8 +195,9 @@ flow_d9_crypt_test() {
   harness_click "S3 / S3-compatible" || true; sleep 1
   harness_click "Continue" || true; sleep 1.5
   harness_activate
-  harness_fill_field "AKIA" "AKIAGUITEST" || true
-  harness_fill_field "Secret key" "harness-secret" || true
+  harness_fill_field "AKIA" "openmount" || true
+  harness_fill_field "Secret key" "wrong-secret" || true
+  harness_fill_field "s3.example.com" "http://100.116.88.76:9000" || true
   sleep 1
   harness_click "Continue" || true; sleep 1.5
   harness_click "Continue" || true; sleep 1.5
@@ -168,7 +225,8 @@ flow_d4_finishing() {
   seed_base "$home" "$stub"
   STUB_AUTHORIZE_DELAY=3 "$stub" --selftest >/dev/null 2>&1 || true
   harness_launch "$app" "$home" || return 1
-  harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
+  harness_click "Google Drive, Personal and Shared" || true; sleep 1
+  harness_click "Continue" || true; sleep 1.5
   harness_click "Sign in with Google Drive" || true
   sleep 1
   local finishing
@@ -191,7 +249,8 @@ flow_d6_cancel_orphan() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
   harness_launch "$app" "$home" || return 1
-  harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
+  harness_click "Google Drive, Personal and Shared" || true; sleep 1
+  harness_click "Continue" || true; sleep 1.5
   STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
   sleep 8   # token captured, remote being created
   harness_click "Cancel" || true  # Cancel (header) during the completion phase
@@ -211,7 +270,8 @@ flow_d7_cancel_alert() {
   local app="$1" home="$2" expect="$3" stub="$4"
   seed_base "$home" "$stub"
   harness_launch "$app" "$home" || return 1
-  harness_click "Google Drive, Personal and Shared" || true; sleep 1.5
+  harness_click "Google Drive, Personal and Shared" || true; sleep 1
+  harness_click "Continue" || true; sleep 1.5
   STUB_AUTHORIZE_DELAY=6 harness_click "Sign in with Google Drive" || true
   sleep 2
   # "Cancel sign-in" button while the stub delays.

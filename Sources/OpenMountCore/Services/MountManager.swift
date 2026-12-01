@@ -154,7 +154,6 @@ final class MountManager: ObservableObject {
                 $0.rcPort = ports.rcPort
             }
             Log.mount.info("Mounted \(drive.name, privacy: .public) at \(drive.mountPath, privacy: .public) via \(backend.rawValue)")
-
             installExitWatcher(for: drive)
             installStatsPoller(for: drive)
         } catch {
@@ -181,7 +180,16 @@ final class MountManager: ObservableObject {
             }
             stopWatchers(id)
             rcCredentials[id] = nil
-            setFailed(id, error.localizedDescription)
+            // D1: when the log carried no cause (rclone died before writing
+            // anything - e.g. a missing remote section), probe the remote
+            // directly: rclone's lsd stderr names the real problem.
+            var message = error.localizedDescription
+            if case RcloneError.mountProcessDied(let output) = error, output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let probe = await rclone.connectionFailureReason(remote: drive.mountedRemote) {
+                    message = "rclone exited before the mount completed.\n" + probe
+                }
+            }
+            setFailed(id, message)
         }
     }
 

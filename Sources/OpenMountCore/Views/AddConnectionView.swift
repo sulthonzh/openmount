@@ -54,6 +54,10 @@ struct WizardState {
     /// sign-in, and the wizard never creates or deletes it. Several
     /// drives may share one section.
     var reusedRemoteName: String?
+    /// True when the picked reuse target's rclone section is missing
+    /// (config wiped, hand-edited, or a partial restore): the drive
+    /// could never mount, so re-signing in is required to recreate it.
+    var reuseMissingSection = false
     /// A remote created earlier in this run whose account material
     /// changed underneath (re-sign-in, provider switch, credential
     /// edit); the next ensureRemoteCreated deletes it before creating a
@@ -134,6 +138,7 @@ struct WizardState {
 enum WizardError: LocalizedError {
     case noToken
     case oneDriveDiscovery
+    case missingRemoteSection(name: String)
     case providerChanged(signedIn: ProviderKind, current: ProviderKind)
     case validation(String)
 
@@ -143,6 +148,8 @@ enum WizardError: LocalizedError {
             return "Sign in first - the OAuth token is missing."
         case .oneDriveDiscovery:
             return "Could not look up your OneDrive drive (the connection needs it). Check the network, then sign in again."
+        case .missingRemoteSection(let name):
+            return "The connection \"\(name)\" is missing from rclone.conf. Sign in again to recreate it, then retry."
         case .providerChanged(let signedIn, let current):
             return "You signed in with \(signedIn.displayName), but the wizard now targets \(current.displayName). Start the \(current.displayName) sign-in again."
         case .validation(let message):
@@ -181,6 +188,9 @@ struct AddConnectionView: View {
     /// a remote for a wizard the user has already closed (it would
     /// leave an orphan section holding a live token).
     @State private var cancelled = false
+    /// The sign-in completion phase shown on the account step (D4: the
+    /// post-browser work is silent otherwise).
+    @State private var finishing: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -275,6 +285,7 @@ struct AddConnectionView: View {
         case .provider:
             return true
         case .account:
+            if state.reuseMissingSection { return false }
             if state.provider.authKind == .oauth {
                 return (state.reusedRemoteName != nil || state.oauthToken != nil) && !oauthRunning
             }
@@ -354,9 +365,16 @@ struct AddConnectionView: View {
             VStack(alignment: .leading, spacing: 16) {
                 accountPicker
                 if state.isReusingAccount {
-                    Label(reuseConfirmationText, systemImage: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                        .font(.callout)
+                    if state.reuseMissingSection {
+                        Label("This account's connection is missing from rclone.conf (the config may have been reset or restored). Sign in again to recreate it - then pick the account.", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Label(reuseConfirmationText, systemImage: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                            .font(.callout)
+                    }
                 } else if state.provider.authKind == .oauth {
                     OAuthPane(
                         provider: state.provider,
@@ -419,6 +437,7 @@ struct AddConnectionView: View {
             set: { selection in
                 state.invalidateCreatedRemote()
                 testState = .notRun
+                state.reuseMissingSection = false
                 if selection.isEmpty {
                     state.reusedRemoteName = nil
                     state.accountLabel = nil
@@ -427,6 +446,13 @@ struct AddConnectionView: View {
                     let account = store.existingAccounts(for: state.provider)
                         .first { $0.remoteName == selection }
                     state.accountLabel = account?.label
+                    // The picker's account list comes from config.json;
+                    // the rclone section can be missing after a wipe or
+                    // partial restore. Verify before trusting the reuse.
+                    let name = selection
+                    Task { @MainActor in
+                        state.reuseMissingSection = !(await rclone.remoteExists(name: name))
+                    }
                 }
             }
         )
@@ -607,6 +633,7 @@ struct AddConnectionView: View {
                 // the token is discarded so the account step cannot
                 // continue with a remote that can never mount.
                 if signingInProvider == .oneDrive {
+                    finishing = "Looking up your OneDrive drive ..."
                     guard let accessToken = AccountIdentityResolver.parseAccessToken(from: token),
                           let drive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken) else {
                         state.oauthToken = nil
@@ -618,17 +645,24 @@ struct AddConnectionView: View {
                 // Create the remote immediately so the account can be
                 // identified right after sign-in - the user must see
                 // which account the browser actually picked.
+                finishing = "Saving the sign-in ..."
                 let remoteName = try await ensureRemoteCreated()
+
+                finishing = "Identifying the account ..."
                 state.accountLabel = await AccountIdentityResolver.resolve(
                     provider: state.provider,
                     remoteName: remoteName,
                     tokenJSON: token,
                     rclone: rclone
                 )
+            } catch OAuthError.cancelled {
+                // Intentional cancel (Cancel sign-in button, provider
+                // switch): not an error, never an alert.
             } catch {
                 errorMessage = error.localizedDescription
             }
             oauthRunning = false
+            finishing = nil
         }
     }
 
@@ -991,7 +1025,15 @@ struct AddConnectionView: View {
     /// and never created or deleted here.
     private func ensureRemoteCreated() async throws -> String {
         try await deleteStaleRemote()
-        if let reused = state.reusedRemoteName { return reused }
+        if let reused = state.reusedRemoteName {
+            // The reuse path never creates sections: if the picked
+            // account's section is gone, refuse (the account step
+            // already warns; this is the save/test-time hard guard).
+            guard await rclone.remoteExists(name: reused) else {
+                throw WizardError.missingRemoteSection(name: reused)
+            }
+            return reused
+        }
         if let existing = state.createdRemoteName { return existing }
         let remoteName = store.uniqueRemoteName(base: effectiveVolumeName)
 
