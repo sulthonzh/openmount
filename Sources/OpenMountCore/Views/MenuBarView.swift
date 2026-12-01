@@ -253,7 +253,15 @@ struct DriveRow: View {
         .alert("Remove \(drive.name)?", isPresented: $confirmRemoval) {
             Button("Remove", role: .destructive) {
                 Task {
-                    try? await mounts.deleteDrive(drive, force: true)
+                    do {
+                        try await mounts.deleteDrive(drive, force: true)
+                    } catch {
+                        // Surface the real reason (stale mount, busy
+                        // mount) instead of silently keeping the drive.
+                        await MainActor.run {
+                            mounts.reportRemovalFailure(drive, error)
+                        }
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}

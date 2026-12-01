@@ -364,7 +364,15 @@ struct AddConnectionView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 accountPicker
-                if state.isReusingAccount {
+                if let finishing {
+                    // D4: the post-browser work (remote creation, account
+                    // identification) is silent otherwise; the user sees a
+                    // green "Signed in" with Continue disabled for seconds.
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(finishing).font(.callout).foregroundColor(.secondary)
+                    }
+                } else if state.isReusingAccount {
                     if state.reuseMissingSection {
                         Label("This account's connection is missing from rclone.conf (the config may have been reset or restored). Sign in again to recreate it - then pick the account.", systemImage: "exclamationmark.triangle")
                             .font(.caption)
@@ -928,13 +936,56 @@ struct AddConnectionView: View {
         defer { working = false }
         do {
             let remoteName = try await ensureRemoteCreated()
-            // Test through the subfolder the drive will actually mount,
-            // so a mistyped folder fails here instead of at mount time.
-            try await rclone.testConnection(remote: remoteName + ":" + (sanitizedWizardRemotePath ?? ""))
+            // D9: with encryption enabled, test through the overlay the
+            // drive will actually mount - a wrong password shows up
+            // here instead of as a broken drive after save.
+            let testRemote: String
+            if state.cryptEnabled {
+                let overlay = try await ensureCryptOverlayCreated(baseRemoteName: remoteName)
+                testRemote = overlay + ":"
+            } else {
+                testRemote = remoteName + ":" + (sanitizedWizardRemotePath ?? "")
+            }
+            try await rclone.testConnection(remote: testRemote)
             testState = .passed
         } catch {
             testState = .failed(cleanError(error))
         }
+    }
+
+    /// Creates (idempotently) the crypt overlay section for this wizard
+    /// run, used by BOTH Test Connection and save() so the test
+    /// exercises exactly what will be mounted (D9). The subfolder lives
+    /// inside the overlay: the crypt section wraps base:subpath, the
+    /// drive mounts the overlay itself. One overlay per drive: the name
+    /// is stored on the drive so a second encrypted drive on the same
+    /// account remote never overwrites this one's overlay.
+    private func ensureCryptOverlayCreated(baseRemoteName: String) async throws -> String {
+        if let existing = state.createdCryptRemoteName { return existing }
+        let basePath = baseRemoteName + ":" + (sanitizedWizardRemotePath ?? "")
+        var cryptParameters: [String: String] = [
+            "remote": basePath,
+            "filename_encryption": state.cryptFilenameEncryption.rawValue,
+            "directory_name_encryption": state.cryptDirectoryNames ? "true" : "false",
+        ]
+        cryptParameters["password"] = try await rclone.obscure(state.cryptPassword)
+        if state.cryptUseSalt, !state.cryptSalt.isEmpty {
+            cryptParameters["password2"] = try await rclone.obscure(state.cryptSalt)
+        }
+        let overlayName = store.uniqueCryptRemoteName(remoteName: baseRemoteName)
+        // Idempotent: a leftover overlay from a previous wizard run
+        // under the same name would collide; delete then create.
+        if await rclone.remoteExists(name: overlayName) {
+            try? await rclone.configDelete(name: overlayName)
+        }
+        try await rclone.configCreate(
+            name: overlayName,
+            type: "crypt",
+            parameters: cryptParameters,
+            obscure: true
+        )
+        state.createdCryptRemoteName = overlayName
+        return overlayName
     }
 
     private func save() async {
@@ -942,42 +993,12 @@ struct AddConnectionView: View {
         defer { working = false }
         do {
             let remoteName = try await ensureRemoteCreated()
-
-            var crypt: CryptSettings?
-            var cryptSectionName: String?
-            if state.cryptEnabled {
-                crypt = CryptSettings(
-                    filenameEncryption: state.cryptFilenameEncryption,
-                    directoryNameEncryption: state.cryptDirectoryNames,
-                    usesFilenameSalt: state.cryptUseSalt && !state.cryptSalt.isEmpty
-                )
-                // The subfolder lives inside the overlay: the crypt
-                // section wraps base:subpath, the drive mounts the
-                // overlay itself.
-                let basePath = remoteName + ":" + (sanitizedWizardRemotePath ?? "")
-                var cryptParameters: [String: String] = [
-                    "remote": basePath,
-                    "filename_encryption": state.cryptFilenameEncryption.rawValue,
-                    "directory_name_encryption": state.cryptDirectoryNames ? "true" : "false",
-                ]
-                cryptParameters["password"] = try await rclone.obscure(state.cryptPassword)
-                if state.cryptUseSalt, !state.cryptSalt.isEmpty {
-                    cryptParameters["password2"] = try await rclone.obscure(state.cryptSalt)
-                }
-                // One overlay section per drive: the drive stores the name,
-                // so a second encrypted drive on the same account remote
-                // never overwrites this one's overlay.
-                let overlayName = store.uniqueCryptRemoteName(remoteName: remoteName)
-                try await rclone.configCreate(
-                    name: overlayName,
-                    type: "crypt",
-                    parameters: cryptParameters,
-                    obscure: true
-                )
-                state.createdCryptRemoteName = overlayName
-                cryptSectionName = overlayName
-            }
-
+            let cryptSectionName = state.cryptEnabled ? try await ensureCryptOverlayCreated(baseRemoteName: remoteName) : nil
+            let crypt = state.cryptEnabled ? CryptSettings(
+                filenameEncryption: state.cryptFilenameEncryption,
+                directoryNameEncryption: state.cryptDirectoryNames,
+                usesFilenameSalt: state.cryptUseSalt && !state.cryptSalt.isEmpty
+            ) : nil
             let volumeName = store.uniqueVolumeName(base: effectiveVolumeName)
             let mountPath: String
             if state.useCustomMountPath, !state.customMountPath.trimmingCharacters(in: .whitespaces).isEmpty {

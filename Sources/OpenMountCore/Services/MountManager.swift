@@ -382,6 +382,15 @@ final class MountManager: ObservableObject {
                 _ = try? await rclone.unmountVolume(at: drive.mountPath, force: true)
             }
         }
+        // D2: never leave a stale mount behind - re-check after the
+        // escalation ladder and refuse to remove the drive if the volume
+        // is still occupying the path (the next add of the same name
+        // would fail forever). The user ejects in Finder or restarts.
+        if await rclone.isMounted(path: drive.mountPath) {
+            throw RcloneError.unexpectedMountState(
+                "\(drive.name) could not be fully unmounted from \(drive.mountPath) (stale mount). Eject it in Finder or restart the Mac, then remove the drive again."
+            )
+        }
         // The base remote is one account's sign-in and may be shared by
         // several drives (multi-account setups mount one account more
         // than once): delete it only when this was its last drive. The
@@ -635,5 +644,11 @@ final class MountManager: ObservableObject {
             $0.logTail = logTail.isEmpty ? $0.logTail : logTail
         }
         Log.mount.error("Drive \(id.uuidString, privacy: .public) failed: \(message, privacy: .public)")
+    }
+
+    /// Surfaces a removal failure on the row (the alert's Task cannot
+    /// set phase directly).
+    func reportRemovalFailure(_ drive: CloudDrive, _ error: Error) {
+        setFailed(drive.id, error.localizedDescription)
     }
 }

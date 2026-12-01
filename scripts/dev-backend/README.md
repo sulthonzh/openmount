@@ -17,7 +17,7 @@ make dev-backend-logs
 
 | Provider | Values |
 |---|---|
-| S3 | service: S3-compatible, access key: `openmount`, secret: `openmount-dev-secret`, endpoint: `http://100.116.88.76:9000` |
+| S3 | service: S3-compatible, access key: `openmount`, secret: `openmount-dev-secret`, endpoint: `http://100.116.88.76:9000`, **Remote folder: `openmount-dev`** (the bucket - the S3 root lists buckets as folders, so scope the drive to the bucket to read and write the seeded files) |
 | SFTP | host: `100.116.88.76`, port: `2222`, user: `foo`, password: `pass` |
 
 The seed creates an `openmount-dev` bucket with `README.txt` and
@@ -38,3 +38,8 @@ The seed creates an `openmount-dev` bucket with `README.txt` and
 - The GUI harness S3 flows target this backend (correct credentials
   for happy-path flows; wrong secret for the D1 failure flow, which
   then carries a REAL rclone error cause).
+- Verified through the real app GUI (wizard -> Test Connection ->
+  Add Drive -> mount): Test Connection passed, the drive mounted at
+  the custom path, `README.txt` was readable through the volume, and
+  the app managed its own isolated `rclone.conf` section end to end.
+  Scope the drive with Remote folder `openmount-dev` to write.

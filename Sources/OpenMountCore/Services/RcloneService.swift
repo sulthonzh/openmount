@@ -496,14 +496,32 @@ final class RcloneService: ObservableObject {
     @discardableResult
     func unmountVolume(at path: String, force: Bool) async throws -> String {
         let arguments = force ? ["unmount", "force", path] : ["unmount", path]
-        let outcome = try await Shell.run("/usr/sbin/diskutil", arguments, timeout: 60)
-        if outcome.succeeded {
-            Log.mount.info("Unmounted \(path, privacy: .public) (force: \(force))")
-            return outcome.stdout
+        do {
+            let outcome = try await Shell.run("/usr/sbin/diskutil", arguments, timeout: 60)
+            if outcome.succeeded {
+                Log.mount.info("Unmounted \(path, privacy: .public) (force: \(force))")
+                return outcome.stdout
+            }
+            throw RcloneError.unexpectedMountState(
+                "Could not unmount \(path): \(RcloneError.tail(of: outcome.stderr, lines: 2))"
+            )
+        } catch {
+            // D2 escalation ladder: a dead-server NFS mount can hang or
+            // defeat diskutil entirely (live probe: diskutil force hung;
+            // umount -f cleared it instantly). Only escalate on explicit
+            // force; graceful failures surface as busy, not stale.
+            guard force else { throw error }
+            let normalized = Self.normalizeMountPath(path)
+            Log.mount.info("diskutil force failed for \(path, privacy: .public); escalating to umount -f")
+            // diskutil may still be mid-flight; give the ladder a moment.
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let outcome = try? await Shell.run("/sbin/umount", ["-f", normalized], timeout: 15)
+            if let outcome, outcome.succeeded {
+                Log.mount.info("Unmounted \(normalized, privacy: .public) via umount -f escalation")
+                return outcome.stdout
+            }
+            throw error
         }
-        throw RcloneError.unexpectedMountState(
-            "Could not unmount \(path): \(RcloneError.tail(of: outcome.stderr, lines: 2))"
-        )
     }
 
     func mountTable() async -> [MountEntry] {
