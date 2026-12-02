@@ -63,7 +63,7 @@ struct MenuBarViewTests {
 
     private func makeWorld(_ fx: Fixtures, binaries: SystemBinaries? = nil) -> (
         store: ConfigStore, mounts: MountManager, dependencies: DependencyManager,
-        oauth: OAuthService, loginItem: LoginItemManager
+        oauth: OAuthService
     ) {
         let table = binaries ?? fx.fakeBinaries([:])
         let store = ConfigStore(directory: fx.root)
@@ -73,7 +73,7 @@ struct MenuBarViewTests {
         )
         let dependencies = DependencyManager(directory: fx.root, binaries: table)
         let mounts = MountManager(store: store, rclone: rclone, dependencies: dependencies)
-        return (store, mounts, dependencies, OAuthService(binaries: table), LoginItemManager())
+        return (store, mounts, dependencies, OAuthService(binaries: table))
     }
 
     private func makeDrive(_ fx: Fixtures, name: String = "Test Drive") -> CloudDrive {
@@ -118,7 +118,7 @@ struct MenuBarViewTests {
 
     private func makeRow(
         _ fx: Fixtures,
-        world: (store: ConfigStore, mounts: MountManager, dependencies: DependencyManager, oauth: OAuthService, loginItem: LoginItemManager),
+        world: (store: ConfigStore, mounts: MountManager, dependencies: DependencyManager, oauth: OAuthService),
         drive: CloudDrive,
         runtime: DriveRuntime
     ) -> DriveRow {
@@ -139,7 +139,7 @@ struct MenuBarViewTests {
         let world = makeWorld(fx)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: world.dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let symbols = ViewProbe.imageSymbols(in: view.body)
         #expect(symbols.contains("plus"))
@@ -162,7 +162,7 @@ struct MenuBarViewTests {
         let dependencies = await failedDependencies(fx)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let texts = allTexts(in: view.body)
         #expect(texts.contains("rclone problem: Install failed: brew: command failed"))
@@ -178,7 +178,7 @@ struct MenuBarViewTests {
         let dependencies = await missingDependencies(fx)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let texts = allTexts(in: view.body)
         #expect(texts.contains("rclone is not installed"))
@@ -193,7 +193,7 @@ struct MenuBarViewTests {
         world.mounts.handleNetworkChange(online: false)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: world.dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let texts = allTexts(in: view.body)
         #expect(texts.contains("Network offline - drives may be unresponsive"))
@@ -207,7 +207,7 @@ struct MenuBarViewTests {
         let dependencies = await okDependencies(fx)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let texts = allTexts(in: view.body)
         #expect(texts.contains("No cloud drives yet"))
@@ -225,7 +225,7 @@ struct MenuBarViewTests {
         world.store.upsert(makeDrive(fx, name: "Drive Two"))
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         let texts = allTexts(in: view.body)
         #expect(texts.contains("0/2 mounted"))
@@ -252,7 +252,7 @@ struct MenuBarViewTests {
         world.store.upsert(makeDrive(fx, name: "Only Drive"))
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         #expect(allTexts(in: view.body).contains("0/1 mounted"))
     }
@@ -268,7 +268,7 @@ struct MenuBarViewTests {
         world.store.upsert(last)
         let view = MenuBarView(
             store: world.store, mounts: world.mounts, dependencies: dependencies,
-            loginItem: world.loginItem, oauth: world.oauth
+            oauth: world.oauth
         )
         // The ForEach content is stored deferred; materialize it through
         // the probe (invokes the row closure per drive, the way layout

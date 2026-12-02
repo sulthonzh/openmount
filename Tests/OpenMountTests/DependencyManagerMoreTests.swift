@@ -183,6 +183,14 @@ struct DependencyManagerMoreTests {
         } catch {
             #expect(error.localizedDescription.contains("Homebrew was not found"))
         }
+        // The failure also lands in the state machine so the menu bar
+        // failed-banner can surface it (was a UX gap found by the
+        // coverage program).
+        if case .failed(let message) = manager.rcloneState {
+            #expect(message.contains("Homebrew was not found"))
+        } else {
+            Issue.record("expected the failed state after a missing brew")
+        }
     }
 
     @MainActor

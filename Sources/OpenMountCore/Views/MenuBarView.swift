@@ -8,7 +8,6 @@ struct MenuBarView: View {
     @ObservedObject var store: ConfigStore
     @ObservedObject var mounts: MountManager
     @ObservedObject var dependencies: DependencyManager
-    @ObservedObject var loginItem: LoginItemManager
     /// Passed through to DriveRow (Fix sign-in flow). Read-only here.
     let oauth: OAuthService
     @Environment(\.openWindow) private var openWindow
@@ -17,13 +16,11 @@ struct MenuBarView: View {
         store: ConfigStore,
         mounts: MountManager,
         dependencies: DependencyManager,
-        loginItem: LoginItemManager,
         oauth: OAuthService
     ) {
         self.store = store
         self.mounts = mounts
         self.dependencies = dependencies
-        self.loginItem = loginItem
         self.oauth = oauth
     }
 

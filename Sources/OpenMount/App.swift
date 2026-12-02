@@ -119,7 +119,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: model.store,
             mounts: model.mounts,
             dependencies: model.dependencies,
-            loginItem: model.loginItem,
             oauth: model.oauth
         ))
         model.menuBarController = MenuBarController(mounts: model.mounts, popoverContent: host)

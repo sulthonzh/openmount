@@ -169,7 +169,12 @@ final class DependencyManager: ObservableObject {
     // MARK: - rclone installation
 
     func installRcloneViaHomebrew() async throws {
-        guard let brew = locateBrew() else { throw DependencyError.brewNotFound }
+        guard let brew = locateBrew() else {
+            // Surface the failure in the state machine too (menu bar
+            // failed-banner), not only as a thrown error the wizard sees.
+            setRcloneFailed(DependencyError.brewNotFound)
+            throw DependencyError.brewNotFound
+        }
         setRcloneInstalling("Installing rclone with Homebrew ...")
         do {
             let outcome = try await Shell.run(brew, ["install", "rclone"], environment: ["PATH": Self.homebrewPath], timeout: 1_800)
