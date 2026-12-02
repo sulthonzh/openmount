@@ -50,6 +50,12 @@ final class OAuthService: ObservableObject {
     @Published private(set) var phase: Phase = .idle
 
     private var current: LiveProcess?
+    /// System binary paths (injectable for tests; see SystemBinaries).
+    let binaries: SystemBinaries
+
+    init(binaries: SystemBinaries = .live) {
+        self.binaries = binaries
+    }
     /// Set by cancel() so a process exit WITHOUT a token can be
     /// classified as an intentional cancel (output-text matching is
     /// unreliable: a SIGTERM'd rclone often prints nothing at all).
@@ -133,13 +139,13 @@ final class OAuthService: ObservableObject {
     /// sign-in. Live-parented processes are never touched: they belong
     /// to a running app or the user's own terminal.
     func clearOrphanedSignIns(binaryPath: String) async {
-        guard let outcome = try? await Shell.run("/usr/bin/pgrep", ["-fl", "rclone authorize"], timeout: 10) else {
+        guard let outcome = try? await Shell.run(binaries.pgrep, ["-fl", "rclone authorize"], timeout: 10) else {
             return
         }
         for (pid, command) in Self.parseAuthorizeProcessLines(outcome.stdout) {
             guard command.contains(binaryPath), command.contains(" authorize ") || command.hasSuffix(" authorize") else { continue }
             // Orphan check: parent PID 1 means the spawning app is gone.
-            guard let parentOutcome = try? await Shell.run("/bin/ps", ["-o", "ppid=", "-p", String(pid)], timeout: 5) else { continue }
+            guard let parentOutcome = try? await Shell.run(binaries.ps, ["-o", "ppid=", "-p", String(pid)], timeout: 5) else { continue }
             let ppid = parentOutcome.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             guard ppid == "1" else { continue }
             Log.app.info("Clearing orphaned sign-in process \(pid)")

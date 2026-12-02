@@ -538,7 +538,7 @@ final class MountManager: ObservableObject {
             // Fall through to the privileged path (typical for /Volumes).
         }
         let command = "mkdir -p \(PrivilegedRunner.shEscaped(path)) && chown \(PrivilegedRunner.shEscaped(NSUserName())) \(PrivilegedRunner.shEscaped(path))"
-        try await PrivilegedRunner.run(command)
+        try await PrivilegedRunner.run(command, osascriptPath: rclone.binaries.osascript)
         guard fm.fileExists(atPath: path) else {
             throw RcloneError.unexpectedMountState("The mount point at \(path) could not be created.")
         }

@@ -168,10 +168,10 @@ enum PrivilegedError: LocalizedError, Equatable {
 /// each path/user argument). Wrapping the whole command in shEscaped would
 /// make sh parse it as a single giant program name.
 enum PrivilegedRunner {
-    static func run(_ command: String) async throws {
+    static func run(_ command: String, osascriptPath: String = "/usr/bin/osascript") async throws {
         let escaped = appleScriptLiteral(from: command)
         let script = "do shell script \(escaped) with administrator privileges"
-        let outcome = try await Shell.run("/usr/bin/osascript", ["-e", script], timeout: 600)
+        let outcome = try await Shell.run(osascriptPath, ["-e", script], timeout: 600)
         if outcome.succeeded { return }
         let stderr = outcome.stderr
         if stderr.contains("User canceled") || stderr.contains("-128") {

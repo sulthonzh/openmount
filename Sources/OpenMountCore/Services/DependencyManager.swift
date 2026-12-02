@@ -60,6 +60,9 @@ final class DependencyManager: ObservableObject {
     /// ~/Library/Application Support/OpenMount/bin
     let managedBinDirectory: URL
 
+    /// System binary paths (injectable for tests; see SystemBinaries).
+    private let binaries: SystemBinaries
+
     /// Homebrew PATH used when we invoke brew (GUI apps see a minimal PATH).
     static let homebrewPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -67,9 +70,10 @@ final class DependencyManager: ObservableObject {
     /// via Homebrew themselves.
     static let brewTapCommand = "brew install macos-fuse-t/homebrew-cask/fuse-t"
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, binaries: SystemBinaries = .live) {
         let base = directory ?? ConfigStore.defaultDirectory()
         managedBinDirectory = base.appendingPathComponent("bin", isDirectory: true)
+        self.binaries = binaries
     }
 
     var rcloneURL: URL? {
@@ -137,8 +141,8 @@ final class DependencyManager: ObservableObject {
             || FileManager.default.fileExists(atPath: "/usr/local/lib/libfuse.2.dylib")
     }
 
-    static func locateBrew() -> URL? {
-        for path in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+    func locateBrew() -> URL? {
+        for path in binaries.brewSearchPaths {
             if FileManager.default.isExecutableFile(atPath: path) {
                 return URL(fileURLWithPath: path)
             }
@@ -149,7 +153,7 @@ final class DependencyManager: ObservableObject {
     // MARK: - rclone installation
 
     func installRcloneViaHomebrew() async throws {
-        guard let brew = Self.locateBrew() else { throw DependencyError.brewNotFound }
+        guard let brew = locateBrew() else { throw DependencyError.brewNotFound }
         setRcloneInstalling("Installing rclone with Homebrew ...")
         do {
             let outcome = try await Shell.run(brew, ["install", "rclone"], environment: ["PATH": Self.homebrewPath], timeout: 1_800)
@@ -188,10 +192,10 @@ final class DependencyManager: ObservableObject {
             }
 
             setRcloneInstalling("Extracting ...")
-            let binaryURL = try await Self.extractRcloneBinary(zipData: data, into: managedBinDirectory)
+            let binaryURL = try await extractRcloneBinary(zipData: data, into: managedBinDirectory)
             // The copy we run is our own local download; clearing the
             // quarantine flag keeps Gatekeeper from blocking the CLI.
-            try? await Shell.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", binaryURL.path], timeout: 15)
+            try? await Shell.run(binaries.xattr, ["-dr", "com.apple.quarantine", binaryURL.path], timeout: 15)
             await refresh()
         } catch {
             setRcloneFailed(error)
@@ -242,7 +246,7 @@ final class DependencyManager: ObservableObject {
     /// Unzips the release archive and moves the binary into the managed bin
     /// directory (mode 755). Replacing a running binary is fine: POSIX
     /// allows unlink of a file that is currently executing.
-    static func extractRcloneBinary(zipData: Data, into destination: URL) async throws -> URL {
+    func extractRcloneBinary(zipData: Data, into destination: URL) async throws -> URL {
         let fm = FileManager.default
         let workDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("openmount-rclone-\(UUID().uuidString)", isDirectory: true)
@@ -252,7 +256,7 @@ final class DependencyManager: ObservableObject {
         let zipPath = workDir.appendingPathComponent("rclone.zip")
         try zipData.write(to: zipPath)
 
-        let outcome = try await Shell.run("/usr/bin/unzip", ["-oq", zipPath.path, "-d", workDir.path], timeout: 120)
+        let outcome = try await Shell.run(binaries.unzip, ["-oq", zipPath.path, "-d", workDir.path], timeout: 120)
         guard outcome.succeeded else {
             throw DependencyError.installFailed("unzip failed: \(RcloneError.tail(of: outcome.stderr, lines: 4))")
         }
@@ -292,7 +296,7 @@ final class DependencyManager: ObservableObject {
             try data.write(to: temp)
 
             setFuseTInstalling("Installing FUSE-T (enter your Mac password) ...")
-            try await PrivilegedRunner.run("installer -pkg \(PrivilegedRunner.shEscaped(temp.path)) -target /")
+            try await PrivilegedRunner.run("installer -pkg \(PrivilegedRunner.shEscaped(temp.path)) -target /", osascriptPath: binaries.osascript)
             try? FileManager.default.removeItem(at: temp)
             await refresh()
         } catch {

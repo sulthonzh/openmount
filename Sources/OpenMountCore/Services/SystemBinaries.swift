@@ -1,0 +1,33 @@
+import Foundation
+
+/// Absolute paths of the system binaries OpenMount shells out to. The
+/// defaults are the real system paths; tests inject a table pointing at
+/// scripted fakes so no test can reach the real diskutil, mount table,
+/// or /Volumes. Per-instance injection (never a global) because Swift
+/// Testing runs suites in parallel.
+struct SystemBinaries: Equatable {
+    var diskutil: String
+    var umount: String
+    var mount: String
+    var pgrep: String
+    var ps: String
+    var xattr: String
+    var unzip: String
+    var osascript: String
+    /// Where locateBrew() searches for a Homebrew to drive installs.
+    /// A list because GUI apps cannot rely on PATH.
+    var brewSearchPaths: [String]
+
+    /// The real system paths.
+    static let live = SystemBinaries(
+        diskutil: "/usr/sbin/diskutil",
+        umount: "/sbin/umount",
+        mount: "/sbin/mount",
+        pgrep: "/usr/bin/pgrep",
+        ps: "/bin/ps",
+        xattr: "/usr/bin/xattr",
+        unzip: "/usr/bin/unzip",
+        osascript: "/usr/bin/osascript",
+        brewSearchPaths: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+    )
+}

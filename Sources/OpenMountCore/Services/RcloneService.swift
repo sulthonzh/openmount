@@ -159,8 +159,12 @@ final class RcloneService: ObservableObject {
     /// passwords, and OAuth tokens.
     let configURL: URL
 
-    init(configURL: URL? = nil) {
+    /// System binary paths (injectable for tests; see SystemBinaries).
+    let binaries: SystemBinaries
+
+    init(configURL: URL? = nil, binaries: SystemBinaries = .live) {
         self.configURL = configURL ?? ConfigStore.defaultDirectory().appendingPathComponent("rclone.conf")
+        self.binaries = binaries
         ensureConfigFile()
     }
 
@@ -497,7 +501,7 @@ final class RcloneService: ObservableObject {
     func unmountVolume(at path: String, force: Bool) async throws -> String {
         let arguments = force ? ["unmount", "force", path] : ["unmount", path]
         do {
-            let outcome = try await Shell.run("/usr/sbin/diskutil", arguments, timeout: 60)
+            let outcome = try await Shell.run(binaries.diskutil, arguments, timeout: 60)
             if outcome.succeeded {
                 Log.mount.info("Unmounted \(path, privacy: .public) (force: \(force))")
                 return outcome.stdout
@@ -517,7 +521,7 @@ final class RcloneService: ObservableObject {
             Log.mount.info("diskutil force failed for \(path, privacy: .public); escalating to umount -f")
             // diskutil may still be mid-flight; give the ladder a moment.
             try? await Task.sleep(nanoseconds: 500_000_000)
-            let outcome = try? await Shell.run("/sbin/umount", ["-f", normalized], timeout: 15)
+            let outcome = try? await Shell.run(binaries.umount, ["-f", normalized], timeout: 15)
             if let outcome, outcome.succeeded {
                 Log.mount.info("Unmounted \(normalized, privacy: .public) via umount -f escalation")
                 return outcome.stdout
@@ -527,7 +531,7 @@ final class RcloneService: ObservableObject {
     }
 
     func mountTable() async -> [MountEntry] {
-        guard let outcome = try? await Shell.run("/sbin/mount", [], timeout: 10) else { return [] }
+        guard let outcome = try? await Shell.run(binaries.mount, [], timeout: 10) else { return [] }
         return Self.parseMountTable(outcome.stdout)
     }
 
@@ -591,7 +595,7 @@ final class RcloneService: ObservableObject {
     func findRclonePids(drive: CloudDrive) async -> [Int32] {
         let signature = Self.processSignature(drive: drive)
         let configPath = configURL.path
-        guard let outcome = try? await Shell.run("/usr/bin/pgrep", ["-fl", "rclone"], timeout: 10) else {
+        guard let outcome = try? await Shell.run(binaries.pgrep, ["-fl", "rclone"], timeout: 10) else {
             return []
         }
         var pids: [Int32] = []
