@@ -52,15 +52,27 @@ final class MountManager: ObservableObject {
     private var statsPollers: [UUID: Task<Void, Never>] = [:]
     private var healthCheckInFlight = false
 
+    /// Builds the RC API client for a live mount. Injectable so tests can
+    /// hand back a client on a stubbed URLProtocol session (the default
+    /// constructs the real client on the shared session - identical
+    /// production behavior).
+    private let rcClientFactory: (Int?, RCCredentials) -> RcloneRCClient?
+
     /// Per-drive rclone log files (mode 600, truncated per mount session).
     /// Derived from the store's directory so test harnesses stay isolated
     /// from the real user App Support folder.
     private let logsDirectory: URL
 
-    init(store: ConfigStore, rclone: RcloneService, dependencies: DependencyManager) {
+    init(
+        store: ConfigStore,
+        rclone: RcloneService,
+        dependencies: DependencyManager,
+        rcClientFactory: @escaping (Int?, RCCredentials) -> RcloneRCClient? = { RcloneRCClient(port: $0, credentials: $1) }
+    ) {
         self.store = store
         self.rclone = rclone
         self.dependencies = dependencies
+        self.rcClientFactory = rcClientFactory
         let logs = store.directory.appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: logs.path)
@@ -506,7 +518,7 @@ final class MountManager: ObservableObject {
                     setFailed(id, "The mount was lost during sleep or a network change.")
                 }
             } else if let port = runtime(for: id).rcPort, let creds = rcCredentials[id],
-                      let client = RcloneRCClient(port: port, credentials: creds) {
+                      let client = rcClientFactory(port, creds) {
                 Task { await client.refresh() }
             }
         }
@@ -580,7 +592,7 @@ final class MountManager: ObservableObject {
     private func installStatsPoller(for drive: CloudDrive) {
         let id = drive.id
         guard let port = runtime(for: id).rcPort, let creds = rcCredentials[id],
-              let client = RcloneRCClient(port: port, credentials: creds) else { return }
+              let client = rcClientFactory(port, creds) else { return }
         statsPollers[id] = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
