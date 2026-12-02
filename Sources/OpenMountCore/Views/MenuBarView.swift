@@ -111,20 +111,26 @@ struct MenuBarView: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(store.drives) { drive in
-                    DriveRow(
-                        drive: drive,
-                        runtime: mounts.runtime(for: drive.id),
-                        store: store,
-                        mounts: mounts,
-                        oauth: oauth
-                    )
-                    if drive.id != store.drives.last?.id {
-                        Divider().padding(.horizontal, 12)
-                    }
+                    driveRowContent(for: drive)
                 }
             }
         }
         .frame(maxHeight: 420)
+    }
+
+    /// One drive row plus its separator (all rows but the last). Internal
+    /// so the probe harness can materialize the deferred ForEach content;
+    /// RowDivider keeps the content tuple's type nameable from tests.
+    @ViewBuilder
+    func driveRowContent(for drive: CloudDrive) -> some View {
+        DriveRow(
+            drive: drive,
+            runtime: mounts.runtime(for: drive.id),
+            store: store,
+            mounts: mounts,
+            oauth: oauth
+        )
+        RowDivider(shown: drive.id != store.drives.last?.id)
     }
 
     private var emptyState: some View {
@@ -331,6 +337,19 @@ struct DriveRow: View {
             .toggleStyle(.switch)
             .controlSize(.mini)
             .labelsHidden()
+        }
+    }
+}
+
+/// Horizontal separator between drive rows (all rows but the last).
+/// Its own view type keeps the drive list's ForEach content tuple
+/// nameable for the probe harness.
+struct RowDivider: View {
+    let shown: Bool
+
+    var body: some View {
+        if shown {
+            Divider().padding(.horizontal, 12)
         }
     }
 }
