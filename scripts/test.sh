@@ -53,6 +53,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/RcloneServiceMoreTests.swift
     Tests/OpenMountTests/OAuthServiceMoreTests.swift
     Tests/OpenMountTests/DependencyManagerMoreTests.swift
+    Tests/OpenMountTests/LoginItemManagerTests.swift
     scripts/test-runner/TestRunner.swift
 )
 
