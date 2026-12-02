@@ -57,6 +57,8 @@ TEST_SOURCES=(
     Tests/OpenMountTests/LoginItemManagerTests.swift
     Tests/OpenMountTests/NetworkMonitorTests.swift
     Tests/OpenMountTests/ComponentsViewTests.swift
+    Tests/OpenMountTests/MenuBarViewTests.swift
+    Tests/OpenMountTests/OnboardingViewTests.swift
     scripts/test-runner/TestRunner.swift
 )
 
