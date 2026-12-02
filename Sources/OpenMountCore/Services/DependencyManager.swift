@@ -63,6 +63,10 @@ final class DependencyManager: ObservableObject {
     /// System binary paths (injectable for tests; see SystemBinaries).
     private let binaries: SystemBinaries
 
+    /// HTTP session for downloads and API calls (injectable so tests can
+    /// stub transport with a URLProtocol session).
+    private let session: URLSession
+
     /// Homebrew PATH used when we invoke brew (GUI apps see a minimal PATH).
     static let homebrewPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -70,10 +74,11 @@ final class DependencyManager: ObservableObject {
     /// via Homebrew themselves.
     static let brewTapCommand = "brew install macos-fuse-t/homebrew-cask/fuse-t"
 
-    init(directory: URL? = nil, binaries: SystemBinaries = .live) {
+    init(directory: URL? = nil, binaries: SystemBinaries = .live, session: URLSession = .shared) {
         let base = directory ?? ConfigStore.defaultDirectory()
         managedBinDirectory = base.appendingPathComponent("bin", isDirectory: true)
         self.binaries = binaries
+        self.session = session
     }
 
     var rcloneURL: URL? {
@@ -171,20 +176,20 @@ final class DependencyManager: ObservableObject {
         setRcloneInstalling("Contacting downloads.rclone.org ...")
         do {
             let arch = System.cpuArch
-            let version = try await Self.latestRcloneVersion()
+            let version = try await latestRcloneVersion()
             let zipName = "rclone-v\(version)-osx-\(arch).zip"
             let base = "https://downloads.rclone.org/v\(version)"
 
             setRcloneInstalling("Downloading rclone \(version) (\(arch)) ...")
             let zipURL = URL(string: "\(base)/\(zipName)")!
-            let (data, response) = try await URLSession.shared.data(from: zipURL)
+            let (data, response) = try await session.data(from: zipURL)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw DependencyError.downloadFailed("HTTP error fetching \(zipName)")
             }
 
             // rclone publishes MD5SUMS per release; verified over HTTPS.
             setRcloneInstalling("Verifying checksum ...")
-            if let expected = try await Self.expectedMD5(base: base, file: zipName) {
+            if let expected = try await expectedMD5(base: base, file: zipName) {
                 let actual = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
                 guard actual == expected.lowercased() else {
                     throw DependencyError.checksumMismatch(expected: expected, actual: actual)
@@ -220,9 +225,9 @@ final class DependencyManager: ObservableObject {
         }
     }
 
-    static func latestRcloneVersion() async throws -> String {
+    func latestRcloneVersion() async throws -> String {
         let url = URL(string: "https://downloads.rclone.org/version.txt")!
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await session.data(from: url)
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.hasPrefix("rclone v") else {
             throw DependencyError.downloadFailed("unexpected version response: \(text)")
@@ -230,9 +235,9 @@ final class DependencyManager: ObservableObject {
         return String(text.dropFirst("rclone v".count))
     }
 
-    private static func expectedMD5(base: String, file: String) async throws -> String? {
+    private func expectedMD5(base: String, file: String) async throws -> String? {
         let url = URL(string: "\(base)/MD5SUMS")!
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, _) = try await session.data(from: url)
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -285,9 +290,9 @@ final class DependencyManager: ObservableObject {
     func installFuseT() async throws {
         setFuseTInstalling("Finding the latest FUSE-T release ...")
         do {
-            let pkgURL = try await Self.latestFuseTPkgURL()
+            let pkgURL = try await latestFuseTPkgURL()
             setFuseTInstalling("Downloading FUSE-T ...")
-            let (data, response) = try await URLSession.shared.data(from: pkgURL)
+            let (data, response) = try await session.data(from: pkgURL)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw DependencyError.downloadFailed("HTTP error fetching \(pkgURL.lastPathComponent)")
             }
@@ -305,11 +310,11 @@ final class DependencyManager: ObservableObject {
         }
     }
 
-    static func latestFuseTPkgURL() async throws -> URL {
+    func latestFuseTPkgURL() async throws -> URL {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/macos-fuse-t/fuse-t/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 30
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, _) = try await session.data(for: request)
         struct Release: Decodable {
             struct Asset: Decodable {
                 let name: String

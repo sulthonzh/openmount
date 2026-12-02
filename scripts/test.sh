@@ -41,6 +41,8 @@ TEST_SOURCES=(
     Tests/OpenMountTests/ShellTests.swift
     Tests/OpenMountTests/support/ViewProbe.swift
     Tests/OpenMountTests/ViewProbeTests.swift
+    Tests/OpenMountTests/support/URLProtocolStub.swift
+    Tests/OpenMountTests/URLProtocolStubTests.swift
     scripts/test-runner/TestRunner.swift
 )
 

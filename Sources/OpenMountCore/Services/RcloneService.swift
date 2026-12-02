@@ -68,11 +68,14 @@ enum RcloneError: LocalizedError {
 struct RcloneRCClient {
     let port: Int
     let credentials: RCCredentials
+    /// Injectable so tests can stub HTTP with a URLProtocol session.
+    let session: URLSession
 
-    init?(port: Int?, credentials: RCCredentials) {
+    init?(port: Int?, credentials: RCCredentials, session: URLSession = .shared) {
         guard let port else { return nil }
         self.port = port
         self.credentials = credentials
+        self.session = session
     }
 
     var baseURL: URL {
@@ -89,7 +92,7 @@ struct RcloneRCClient {
         request.setValue("Basic \(raw.base64EncodedString())", forHTTPHeaderField: "Authorization")
         request.httpBody = Data("{}".utf8)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw RcloneError.rcTransport("Invalid response from rclone rc")
         }
