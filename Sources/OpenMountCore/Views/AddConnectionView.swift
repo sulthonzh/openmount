@@ -457,9 +457,9 @@ struct AddConnectionView: View {
                 footnote: "Pick a saved sign-in to add another drive without authorizing again, or add a new one."
             ) {
                 Picker("", selection: reuseSelection) {
-                    Text(newAccountTitle).tag("")
+                    PickerOption(title: newAccountTitle, value: "")
                     ForEach(accounts) { account in
-                        Text(accountPickerTitle(account)).tag(account.remoteName)
+                        PickerOption(title: accountPickerTitle(account), value: account.remoteName)
                     }
                 }
                 .pickerStyle(.menu)
@@ -564,8 +564,8 @@ struct AddConnectionView: View {
                             }
                         }
                     )) {
-                        Text("AWS S3").tag(true)
-                        Text("S3-compatible (Wasabi, MinIO, ...)").tag(false)
+                        PickerOption(title: "AWS S3", value: true)
+                        PickerOption(title: "S3-compatible (Wasabi, MinIO, ...)", value: false)
                     }
                     .pickerStyle(.menu)
                     .frame(width: 280)
@@ -574,8 +574,8 @@ struct AddConnectionView: View {
             }
 
             ForEach(state.provider.fields) { field in
-                LabeledRow(field.title) {
-                    credentialField(field)
+                CredentialFieldRow(field: field, value: binding(field.key)) {
+                    chooseKeyFile(for: field)
                 }
             }
 
@@ -588,31 +588,6 @@ struct AddConnectionView: View {
                 Text("Tip: if you use ssh-agent, password and key file can stay empty.")
                     .font(.caption)
                     .foregroundColor(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func credentialField(_ field: ProviderField) -> some View {
-        switch field.kind {
-        case .text:
-            TextField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-        case .secret:
-            SecureField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-        case .number:
-            TextField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 100)
-        case .path:
-            HStack {
-                TextField(field.placeholder, text: binding(field.key))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 220)
-                Button("Browse") { chooseKeyFile(for: field) }
             }
         }
     }
@@ -766,7 +741,7 @@ struct AddConnectionView: View {
                 LabeledRow("Mount engine", footnote: state.backend.explanation) {
                     Picker("", selection: $state.backend) {
                         ForEach(MountBackend.allCases) { backend in
-                            Text(backend.displayName).tag(backend)
+                            PickerOption(title: backend.displayName, value: backend)
                         }
                     }
                     .pickerStyle(.menu)
@@ -780,7 +755,7 @@ struct AddConnectionView: View {
                 LabeledRow("Streaming preset (VFS cache)", footnote: selectedModeExplanation) {
                     Picker("", selection: $state.vfs.cacheMode) {
                         ForEach(VFSMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                            PickerOption(title: mode.displayName, value: mode)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -848,7 +823,7 @@ struct AddConnectionView: View {
                             LabeledRow("File name handling", footnote: "How file names appear in the cloud.") {
                                 Picker("", selection: $state.cryptFilenameEncryption) {
                                     ForEach(FilenameEncryption.allCases) { mode in
-                                        Text(mode.displayName).tag(mode)
+                                        PickerOption(title: mode.displayName, value: mode)
                                     }
                                 }
                                 .pickerStyle(.menu)
@@ -1196,6 +1171,56 @@ struct AddConnectionView: View {
         let message = error.localizedDescription
         // rclone failures echo the command; strip the config path noise.
         return message.replacingOccurrences(of: rclone.configURL.path, with: "rclone.conf")
+    }
+}
+
+// MARK: - Probe-named wizard rows
+
+/// One labeled credential form row. Named as its own struct so the probe
+/// harness can invoke the form's ForEach content closure with an exact
+/// type (mirror descent does not call content closures; see ViewProbe).
+struct CredentialFieldRow: View {
+    let field: ProviderField
+    let value: Binding<String>
+    let chooseKeyFile: () -> Void
+
+    var body: some View {
+        LabeledRow(field.title) {
+            switch field.kind {
+            case .text:
+                TextField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 300)
+            case .secret:
+                SecureField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 300)
+            case .number:
+                TextField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 100)
+            case .path:
+                HStack {
+                    TextField(field.placeholder, text: value)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                    Button("Browse") { chooseKeyFile() }
+                }
+            }
+        }
+    }
+}
+
+/// Tagged menu option for the wizard's pickers. Named as its own struct
+/// for the same probe reason as CredentialFieldRow: inline
+/// Text(...).tag(...) rows materialize as private SwiftUI wrapper types
+/// no test module can spell.
+struct PickerOption<Kind: Hashable>: View {
+    let title: String
+    let value: Kind
+
+    var body: some View {
+        Text(title).tag(value)
     }
 }
 
