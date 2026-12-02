@@ -823,7 +823,7 @@ Commit: `test: hermetic fixtures (temp trees, fake binaries) for service tests`
 
 | Wave | Scope | Plan file |
 |---|---|---|
-| 1 | MountState, ProviderCatalog, Utilities, MountConfig, ConfigStore to 100% | `2026-12-02-test-coverage-wave1-logic.md` |
+| 1 | MountState, ProviderCatalog, Utilities, MountConfig, ConfigStore to 100% | DONE 2026-12-02: commits 4f9a814, 178234e, bb718fb, 1ebe887, cf511c9 (155 tests, 22.94% overall) |
 | 2 | MountManager, RcloneService, OAuthService, DependencyManager, LoginItemManager, NetworkMonitor to 100% | `2026-12-02-test-coverage-wave2-services.md` |
 | 3 | MenuBarView, AddConnectionView, OnboardingView, SettingsView, Components, MenuBarController | `2026-12-02-test-coverage-wave3-views.md` |
 | 4 | Exclusion audit, threshold to 100, README, docs | `2026-12-02-test-coverage-wave4-enforcement.md` |
