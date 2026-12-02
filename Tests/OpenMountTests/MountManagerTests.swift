@@ -35,8 +35,10 @@ struct MountManagerTests {
         /// Stay alive until the die flag appears, then exit 1 (keeps the
         /// phase in .mounting so busy guards can be probed).
         case hangUntilDieFlag
-        /// Stay alive forever (waitForMount must time out).
-        case hangForever
+        /// Stay alive until terminated; the SIGTERM trap writes the kill
+        /// marker so the stale-mount rollback sees the entry exactly when
+        /// its own terminate fires (deterministic, no clocks).
+        case hangUntilTerminated
     }
 
     private func mountBodyLines(root: URL, mode: FakeMountMode, port: Int, mountPaths: [String]) -> [String] {
@@ -88,8 +90,16 @@ struct MountManagerTests {
             ]
         case .hangUntilDieFlag:
             return [#"while [ ! -f "$ROOT/die-flag" ]; do sleep 0.1; done"#, "exit 1"]
-        case .hangForever:
-            return ["exec sleep 60"]
+        case .hangUntilTerminated:
+            // Stays alive through every wait poll; the rollback's SIGTERM
+            // writes the kill marker (a mounted-* file, so the clears
+            // diskutil script cleans it) before the process exits, which
+            // makes the stale mount table entry appear exactly when the
+            // rollback probes it.
+            return [
+                #"trap 'touch "$ROOT/mounted-killed"; exit 143' TERM"#,
+                #"while true; do sleep 1; done"#,
+            ]
         }
     }
 
@@ -546,33 +556,36 @@ struct MountManagerTests {
     }
 
     @MainActor
-    @Test func mountRollsBackWithAForceUnmountWhenAStaleEntrySurvives() async {
+    @Test func mountTimesOutAndForceUnmountsAStaleMountThatAppearedLate() async {
         let fx = Fixtures()
         defer { fx.cleanup() }
         let drive = makeDrive(fx, name: "Stale Roll")
+        // The fake mount table lists the stale entry only once the kill
+        // marker exists, and the hang script writes that marker from its
+        // SIGTERM trap: the entry appears exactly when the rollback's own
+        // terminate kills the process, strictly before the rollback's
+        // isMounted probe. No clocks, no races.
         let (manager, rclone, store) = makeHarness(
             fx,
-            mountMode: .diesQuietly(0.5),
-            mountPath: drive.mountPath
+            mountMode: .hangUntilTerminated,
+            mountPath: drive.mountPath,
+            extraScripts: [
+                "mount": mountTableScript(root: fx.root, entries: [("mounted-killed", normalized(drive.mountPath))]),
+            ]
         )
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
 
-        // The stale mount entry appears while the mount attempt is in
-        // flight (after the occupied-path guard, before the rollback
-        // probe), so the catch must force-unmount it.
-        let staleTask = Task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            writeFlag(fx, "mounted-Stale Roll")
-        }
         await manager.mount(drive)
-        staleTask.cancel()
 
         let message = failedMessage(manager.phase(for: drive.id))
-        #expect(message?.contains("rclone exited before the mount completed.") == true)
+        #expect(message?.contains("Timed out waiting for the mount to appear at \(drive.mountPath)") == true)
+        // The rollback terminated the spawned process and force-cleaned
+        // the stale table entry.
+        #expect(fx.rcloneCalls().filter { $0.contains("nfsmount") }.count == 1)
         let diskCalls = readLines(fx.root.appendingPathComponent("diskutil-calls.log"))
         #expect(diskCalls.contains("diskutil unmount force \(drive.mountPath)"))
-        #expect(!FileManager.default.fileExists(atPath: fx.root.appendingPathComponent("mounted-Stale Roll").path))
+        #expect(!FileManager.default.fileExists(atPath: fx.root.appendingPathComponent("mounted-killed").path))
     }
 
     // MARK: - Mount point guards

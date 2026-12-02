@@ -64,10 +64,13 @@ struct MountManagerReauthTests {
             ]
         } else if let authorizeToken {
             lines += [
-                "    sleep 0.2",
                 "    echo \"Paste the following into your remote machine --->\"",
                 "    echo '\(authorizeToken)'",
                 "    echo \"<---End paste\"",
+                // Linger with the token already in the pipe: the parent's
+                // readability handler must drain it before termination.
+                "    sleep 0.3",
+                "    exit 0",
             ]
         } else {
             lines.append("    exit 1")

@@ -33,8 +33,6 @@ struct MountManagerSlowTests {
             #"    done"#,
         ]
         switch mountMode {
-        case "hang":
-            lines.append("    exec sleep 60")
         case "sticky":
             lines += [
                 "    sleep 0.2",
@@ -171,32 +169,10 @@ struct MountManagerSlowTests {
 
 
     // MARK: - waitForMount deadline (30s, production constant)
-
-
-
-    @MainActor
-    @Test func mountReportsTheTimeoutWhenTheVolumeNeverAppears() async {
-        let fx = Fixtures()
-        defer { fx.cleanup() }
-        let drive = makeDrive(fx)
-        let (manager, rclone, store) = makeHarness(fx, mountMode: "hang", mountPath: drive.mountPath)
-        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
-        store.upsert(drive)
-
-
-
-        await manager.mount(drive)
-
-
-
-        let message = failedMessage(manager.phase(for: drive.id))
-        #expect(message?.contains("Timed out waiting for the mount to appear at \(drive.mountPath)") == true)
-        // The rollback terminated the spawned process; only one mount was
-        // ever attempted.
-        #expect(fx.rcloneCalls().filter { $0.contains("nfsmount") }.count == 1)
-    }
-
-
+    // The 30s timeout, the catch rollback's terminate, and the
+    // stale-entry force unmount are covered by the merged
+    // mountTimesOutAndForceUnmountsAStaleMountThatAppearedLate test in
+    // MountManagerTests.
 
     // MARK: - Unmount exit ladder (rclone ignores the volume going away)
 
