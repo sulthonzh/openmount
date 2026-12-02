@@ -1,6 +1,10 @@
 # Lines excluded from the 100% requirement. Format: path:start-end justification
 # Target: 0 entries. Hard cap: 50 lines. Every entry needs a reason.
 Sources/OpenMountCore/Views/MenuBarView.swift:174-175 Quit button action: NSApp.terminate(nil) ends the probe test process, so the closure cannot be invoked in the harness (headless AppKit termination has no safe form).
+Sources/OpenMountCore/MenuBarController.swift:64 Right-click branch: statusItemClicked needs a live rightMouseUp as NSApp.currentEvent, which the status bar event loop does not synthesize in a headless probe process.
+Sources/OpenMountCore/MenuBarController.swift:72 performClose-on-shown branch: NSPopover cannot present headless (isShown stays false after show, spike-verified), so the close-shown-popover branch never runs.
+Sources/OpenMountCore/MenuBarController.swift:78-89 showMenu body: reachable only through the right-click branch above.
+Sources/OpenMountCore/MenuBarController.swift:100-102 Quit action: NSApp.terminate would end the probe test process.
 Sources/OpenMountCore/Services/RcloneService.swift:20-22 SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; the fallback keeps loopback-credential entropy reasonable and is a 3-line defensive branch.
 Sources/OpenMountCore/Services/LoginItemManager.swift:52 @unknown default of SMAppService.Status: a future-SDK case that cannot be constructed with any current SDK value.
 Sources/OpenMountCore/Services/LoginItemManager.swift:71-77 SystemLoginItemService register/unregister: real SMAppService.mainApp mutations that would register the test binary as an actual login item; the protocol seam is tested with a fake, the real path is covered by docs/manual-qa-multi-account.md and install-time QA.
