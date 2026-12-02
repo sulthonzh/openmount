@@ -90,14 +90,24 @@ struct OpenMountApp: App {
 
     var body: some Scene {
         Window("New Connection", id: "add-connection") {
-            AddConnectionView()
-                .openMountEnvironment(model)
+            AddConnectionView(
+                store: model.store,
+                mounts: model.mounts,
+                rclone: model.rclone,
+                oauth: model.oauth,
+                dependencies: model.dependencies
+            )
         }
         .windowResizability(.contentSize)
 
         Window("OpenMount Settings", id: "settings") {
-            SettingsView()
-                .openMountEnvironment(model)
+            SettingsView(
+                store: model.store,
+                dependencies: model.dependencies,
+                mounts: model.mounts,
+                loginItem: model.loginItem,
+                rclone: model.rclone
+            )
         }
         .windowResizability(.contentSize)
 

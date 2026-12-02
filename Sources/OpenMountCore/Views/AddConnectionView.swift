@@ -171,12 +171,18 @@ enum TestState: Equatable {
 /// mount options -> optional rclone crypt overlay -> test and save. No
 /// terminal required.
 struct AddConnectionView: View {
-    @EnvironmentObject var store: ConfigStore
-    @EnvironmentObject var mounts: MountManager
-    @EnvironmentObject var rclone: RcloneService
-    @EnvironmentObject var oauth: OAuthService
-    @EnvironmentObject var dependencies: DependencyManager
+    @ObservedObject var store: ConfigStore
+    @ObservedObject var mounts: MountManager
+    @ObservedObject var rclone: RcloneService
+    @ObservedObject var oauth: OAuthService
+    @ObservedObject var dependencies: DependencyManager
     @Environment(\.dismiss) private var dismiss
+
+    /// Test seam for the private-key file picker: NSOpenPanel.runModal
+    /// blocks a headless probe process forever, so tests inject a closure
+    /// returning a fixture URL instead (same doctrine as SystemBinaries).
+    /// Production callers get the real panel via the init default.
+    var pickKeyFile: () -> URL?
 
     @State private var state = WizardState()
     @State private var oauthRunning = false
@@ -191,6 +197,44 @@ struct AddConnectionView: View {
     /// The sign-in completion phase shown on the account step (D4: the
     /// post-browser work is silent otherwise).
     @State private var finishing: String?
+
+    /// The state parameters exist for the probe harness (same approach
+    /// as OnboardingView): @State storage is copy-local for view values
+    /// rendered outside a SwiftUI hierarchy, so tests construct the view
+    /// at each interesting state and assert its content instead of
+    /// tapping into one. The defaults reproduce the previous initial
+    /// values exactly.
+    init(
+        store: ConfigStore,
+        mounts: MountManager,
+        rclone: RcloneService,
+        oauth: OAuthService,
+        dependencies: DependencyManager,
+        state: WizardState = WizardState(),
+        oauthRunning: Bool = false,
+        testState: TestState = .notRun,
+        errorMessage: String? = nil,
+        saved: Bool = false,
+        working: Bool = false,
+        cancelled: Bool = false,
+        finishing: String? = nil,
+        pickKeyFile: (() -> URL?)? = nil
+    ) {
+        self.store = store
+        self.mounts = mounts
+        self.rclone = rclone
+        self.oauth = oauth
+        self.dependencies = dependencies
+        _state = State(initialValue: state)
+        _oauthRunning = State(initialValue: oauthRunning)
+        _testState = State(initialValue: testState)
+        _errorMessage = State(initialValue: errorMessage)
+        _saved = State(initialValue: saved)
+        _working = State(initialValue: working)
+        _cancelled = State(initialValue: cancelled)
+        _finishing = State(initialValue: finishing)
+        self.pickKeyFile = pickKeyFile ?? Self.runKeyFilePanel
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -588,15 +632,22 @@ struct AddConnectionView: View {
     }
 
     private func chooseKeyFile(for field: ProviderField) {
+        if let url = pickKeyFile() {
+            state.credentials[field.key] = url.path
+            invalidateInputs()
+        }
+    }
+
+    /// The real file picker, isolated from the flow above so tests can
+    /// stub it out (runModal cannot run in a headless probe process).
+    static func runKeyFilePanel() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        if panel.runModal() == .OK, let url = panel.url {
-            state.credentials[field.key] = url.path
-            invalidateInputs()
-        }
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
     }
 
     /// Any change to the material a remote would be created from
