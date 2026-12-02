@@ -50,6 +50,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/URLProtocolStubTests.swift
     Tests/OpenMountTests/support/Fixtures.swift
     Tests/OpenMountTests/FixturesTests.swift
+    Tests/OpenMountTests/RcloneServiceMoreTests.swift
     scripts/test-runner/TestRunner.swift
 )
 
