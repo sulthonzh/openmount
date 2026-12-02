@@ -58,7 +58,9 @@ while IFS= read -r line; do
             lineno="${line#DA:}"; lineno="${lineno%%,*}"
             count="${line#DA:}"; count="${count#*,}"
             total=$((total+1))
-            if [ "$count" -gt 0 ] || is_excluded "$current" "$lineno"; then
+            # String compare: llvm-cov can emit UINT64_MAX counts that
+            # overflow bash's signed 64-bit arithmetic.
+            if [ "$count" != "0" ] && [ -n "$count" ] || is_excluded "$current" "$lineno"; then
                 covered=$((covered+1))
             else
                 failures=$((failures+1))
