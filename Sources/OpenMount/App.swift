@@ -102,8 +102,7 @@ struct OpenMountApp: App {
         .windowResizability(.contentSize)
 
         Window("Get Started", id: "onboarding") {
-            OnboardingView()
-                .openMountEnvironment(model)
+            OnboardingView(dependencies: model.dependencies, mounts: model.mounts)
         }
         .windowResizability(.contentSize)
     }
@@ -116,7 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // menu bar presence without a Dock icon.
         NSApp.setActivationPolicy(.accessory)
         let model = AppModel.shared
-        let host = NSHostingController(rootView: MenuBarView().openMountEnvironment(model))
+        let host = NSHostingController(rootView: MenuBarView(
+            store: model.store,
+            mounts: model.mounts,
+            dependencies: model.dependencies,
+            loginItem: model.loginItem,
+            oauth: model.oauth
+        ))
         model.menuBarController = MenuBarController(mounts: model.mounts, popoverContent: host)
         Task { await model.startup() }
     }
