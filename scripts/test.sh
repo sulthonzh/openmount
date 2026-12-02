@@ -9,6 +9,7 @@ SDK="$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineT
 FW="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
 OUT="build/tests"
 mkdir -p "$OUT"
+rm -f "$OUT"/coverage-*.profraw "$OUT"/coverage.profdata "$OUT"/coverage.lcov
 
 CORE_SOURCES=(
     Sources/OpenMountCore/Utilities.swift
@@ -60,6 +61,7 @@ swiftc \
     -module-name OpenMountTests \
     ${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"} \
     -Onone \
+    -profile-generate -profile-coverage-mapping \
     -emit-executable \
     -o "$OUT/OpenMountTests" \
     "${CORE_SOURCES[@]}" \
@@ -67,4 +69,11 @@ swiftc \
 
 # Core + tests compile into ONE module, so internal (non-public) APIs are
 # directly testable - no @testable import required.
-"$OUT/OpenMountTests"
+LLVM_PROFILE_FILE="$OUT/coverage-%p.profraw" "$OUT/OpenMountTests"
+
+# Coverage: merge profile data, export lcov, run the ratcheting gate.
+xcrun llvm-profdata merge -sparse "$OUT"/coverage-*.profraw -o "$OUT/coverage.profdata"
+xcrun llvm-cov export "$OUT/OpenMountTests" \
+    -instr-profile="$OUT/coverage.profdata" \
+    -format lcov Sources/OpenMountCore > "$OUT/coverage.lcov" 2>/dev/null
+scripts/check-coverage.sh "$OUT/coverage.lcov"

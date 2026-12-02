@@ -1,0 +1,2 @@
+# Lines excluded from the 100% requirement. Format: path:start-end justification
+# Target: 0 entries. Hard cap: 50 lines. Every entry needs a reason.
