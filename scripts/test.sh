@@ -37,6 +37,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/CommandBuilderTests.swift
     Tests/OpenMountTests/ParsingTests.swift
     Tests/OpenMountTests/ConfigStoreTests.swift
+    Tests/OpenMountTests/ConfigStoreMoreTests.swift
     Tests/OpenMountTests/WizardStateTests.swift
     Tests/OpenMountTests/MountStateMoreTests.swift
     Tests/OpenMountTests/MountConfigMoreTests.swift
