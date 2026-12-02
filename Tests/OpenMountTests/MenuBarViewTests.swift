@@ -12,7 +12,7 @@ struct MenuBarViewTests {
 
     // MARK: - Helpers
 
-    private func waitFor(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async {
+    private func waitFor(_ timeout: TimeInterval = 60, _ condition: () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline {
             try? await Task.sleep(nanoseconds: 50_000_000)

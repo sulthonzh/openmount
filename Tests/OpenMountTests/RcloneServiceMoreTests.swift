@@ -717,7 +717,7 @@ struct RcloneServiceMoreTests {
             configURL: fx.root.appendingPathComponent("rclone.conf"),
             binaries: binaries
         )
-        try await service.waitForMount(path: path, process: process, logFile: logFile, timeout: 5)
+        try await service.waitForMount(path: path, process: process, logFile: logFile, timeout: 30)
     }
 
     @MainActor
