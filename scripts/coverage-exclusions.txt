@@ -1,2 +1,5 @@
 # Lines excluded from the 100% requirement. Format: path:start-end justification
 # Target: 0 entries. Hard cap: 50 lines. Every entry needs a reason.
+Sources/OpenMountCore/Services/RcloneService.swift:20-22 SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; the fallback keeps loopback-credential entropy reasonable and is a 3-line defensive branch.
+Sources/OpenMountCore/Services/LoginItemManager.swift:52 @unknown default of SMAppService.Status: a future-SDK case that cannot be constructed with any current SDK value.
+Sources/OpenMountCore/Services/LoginItemManager.swift:71-77 SystemLoginItemService register/unregister: real SMAppService.mainApp mutations that would register the test binary as an actual login item; the protocol seam is tested with a fake, the real path is covered by docs/manual-qa-multi-account.md and install-time QA.

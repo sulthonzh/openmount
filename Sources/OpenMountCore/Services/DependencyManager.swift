@@ -96,7 +96,12 @@ final class DependencyManager: ObservableObject {
 
     func refresh(preferredRclonePath: String? = nil) async {
         rcloneState = .checking
-        if let url = await Self.locateRclone(managedBin: managedBinDirectory, preferred: preferredRclonePath) {
+        if let url = await Self.locateRclone(
+            managedBin: managedBinDirectory,
+            preferred: preferredRclonePath,
+            wellKnownPaths: binaries.rcloneSearchPaths,
+            environmentPath: binaries.environmentPath
+        ) {
             let version = await RcloneService.probeVersion(at: url) ?? "?"
             rcloneState = .ok(path: url.path, version: version)
             Log.deps.info("rclone found at \(url.path, privacy: .public) version \(version, privacy: .public)")
@@ -115,15 +120,21 @@ final class DependencyManager: ObservableObject {
 
     /// GUI apps get a minimal PATH, so every well-known location is probed
     /// explicitly before PATH is consulted.
-    static func locateRclone(managedBin: URL, preferred: String? = nil) async -> URL? {
+    static func locateRclone(
+        managedBin: URL,
+        preferred: String? = nil,
+        wellKnownPaths: [String]? = nil,
+        environmentPath: String? = nil
+    ) async -> URL? {
         var candidates: [URL] = []
         if let preferred, !preferred.isEmpty {
             candidates.append(URL(fileURLWithPath: (preferred as NSString).expandingTildeInPath))
         }
         candidates.append(managedBin.appendingPathComponent("rclone"))
-        candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/rclone"))
-        candidates.append(URL(fileURLWithPath: "/usr/local/bin/rclone"))
-        for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
+        for path in wellKnownPaths ?? ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"] {
+            candidates.append(URL(fileURLWithPath: path))
+        }
+        for dir in (environmentPath ?? ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
             candidates.append(URL(fileURLWithPath: String(dir)).appendingPathComponent("rclone"))
         }
         for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {

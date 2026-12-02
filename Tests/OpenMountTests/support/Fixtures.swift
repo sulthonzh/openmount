@@ -36,7 +36,9 @@ struct Fixtures {
             xattr: bin.appendingPathComponent("xattr").path,
             unzip: bin.appendingPathComponent("unzip").path,
             osascript: bin.appendingPathComponent("osascript").path,
-            brewSearchPaths: [bin.appendingPathComponent("brew").path]
+            brewSearchPaths: [bin.appendingPathComponent("brew").path],
+            rcloneSearchPaths: [bin.appendingPathComponent("rclone").path],
+            environmentPath: ""
         )
     }
 

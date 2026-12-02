@@ -17,6 +17,12 @@ struct SystemBinaries: Equatable {
     /// Where locateBrew() searches for a Homebrew to drive installs.
     /// A list because GUI apps cannot rely on PATH.
     var brewSearchPaths: [String]
+    /// Well-known rclone locations probed when the user has not chosen a
+    /// binary (homebrew first, then the Intel-era default).
+    var rcloneSearchPaths: [String]
+    /// PATH scanned as a last resort for rclone. A string (not a list) so
+    /// tests can pin it to empty for hermetic .missing runs.
+    var environmentPath: String
 
     /// The real system paths.
     static let live = SystemBinaries(
@@ -28,6 +34,8 @@ struct SystemBinaries: Equatable {
         xattr: "/usr/bin/xattr",
         unzip: "/usr/bin/unzip",
         osascript: "/usr/bin/osascript",
-        brewSearchPaths: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+        brewSearchPaths: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"],
+        rcloneSearchPaths: ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"],
+        environmentPath: ProcessInfo.processInfo.environment["PATH"] ?? ""
     )
 }

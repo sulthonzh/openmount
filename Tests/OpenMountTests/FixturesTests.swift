@@ -41,11 +41,12 @@ struct FixturesTests {
         let paths = [
             binaries.diskutil, binaries.umount, binaries.mount, binaries.pgrep,
             binaries.ps, binaries.xattr, binaries.unzip, binaries.osascript
-        ] + binaries.brewSearchPaths
+        ] + binaries.brewSearchPaths + binaries.rcloneSearchPaths
         #expect(!paths.isEmpty)
         for path in paths {
             #expect(path.hasPrefix(fx.root.path))
         }
+        #expect(binaries.environmentPath == "")
 
         // Scripted binaries actually run.
         let outcome = try await Shell.run(binaries.diskutil, ["unmount", "/tmp/x"], timeout: 10)

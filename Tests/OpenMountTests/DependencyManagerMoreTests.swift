@@ -575,4 +575,16 @@ struct DependencyManagerMoreTests {
         #expect(manager.fuseTState == .failed("Administrator authorization was cancelled."))
         try? FileManager.default.removeItem(at: fx.root.appendingPathComponent("osa-fail"))
     }
+
+    @MainActor
+    @Test func refreshReportsMissingWhenNoSearchLocationHasRclone() async {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        // The fake table searches only inside the temp root with an empty
+        // PATH, and no rclone executable is placed anywhere it looks.
+        let manager = DependencyManager(directory: fx.root, binaries: fx.fakeBinaries([:]))
+        await manager.refresh()
+        #expect(manager.rcloneState == .missing)
+        #expect(manager.rcloneURL == nil)
+    }
 }

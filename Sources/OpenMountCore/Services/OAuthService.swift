@@ -208,17 +208,17 @@ enum AccountIdentityResolver {
         if let remoteName, let identity = await rclone.configUserInfo(remote: remoteName + ":") {
             return identity.label
         }
-        guard provider.authKind == .oauth,
-              let accessToken = parseAccessToken(from: tokenJSON ?? "") else {
-            return nil
-        }
         switch provider {
-        case .googleDrive:
-            return await googleEmail(accessToken: accessToken)
-        case .dropbox:
-            return await dropboxEmail(accessToken: accessToken)
-        case .oneDrive:
-            return microsoftEmail(fromAccessToken: accessToken)
+        case .googleDrive, .dropbox, .oneDrive:
+            guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
+            switch provider {
+            case .googleDrive:
+                return await googleEmail(accessToken: accessToken)
+            case .dropbox:
+                return await dropboxEmail(accessToken: accessToken)
+            default:
+                return microsoftEmail(fromAccessToken: accessToken)
+            }
         case .s3, .sftp:
             return nil
         }
@@ -285,8 +285,9 @@ enum AccountIdentityResolver {
     /// Looks up the account's default drive so the remote can store
     /// drive_id + drive_type (without them rclone's onedrive backend
     /// refuses to mount). Returns nil on any failure; the caller treats
-    /// that as a hard sign-in error with a retry.
-    static func oneDriveDefaultDrive(accessToken: String) async -> OneDriveDrive? {
+    /// that as a hard sign-in error with a retry. Session injectable for
+    /// tests (default: the token-private ephemeral session).
+    static func oneDriveDefaultDrive(accessToken: String, session: URLSession = AccountIdentityResolver.session) async -> OneDriveDrive? {
         var request = URLRequest(url: oneDriveDriveURL)
         request.timeoutInterval = requestTimeout
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -312,7 +313,7 @@ enum AccountIdentityResolver {
 
     // MARK: Provider lookups (thin; failures are silent)
 
-    private static func googleEmail(accessToken: String) async -> String? {
+    static func googleEmail(accessToken: String, session: URLSession = AccountIdentityResolver.session) async -> String? {
         var request = URLRequest(url: googleAboutURL)
         request.timeoutInterval = requestTimeout
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -324,7 +325,7 @@ enum AccountIdentityResolver {
         return googleEmail(from: data)
     }
 
-    private static func dropboxEmail(accessToken: String) async -> String? {
+    static func dropboxEmail(accessToken: String, session: URLSession = AccountIdentityResolver.session) async -> String? {
         var request = URLRequest(url: dropboxAccountURL)
         request.timeoutInterval = requestTimeout
         request.httpMethod = "POST"
