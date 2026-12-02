@@ -9,7 +9,7 @@ struct URLProtocolStubTests {
 
     @Test func servesCannedResponseAndRecordsRequest() async throws {
         let prefix = "http://stub-test-\(UUID().uuidString).example/"
-        URLProtocolStub.responses[prefix + "vfs/stats"] = (200, #"{"diskCache":{"bytesUsed":42}}"#)
+        URLProtocolStub.setResponse((200, #"{"diskCache":{"bytesUsed":42}}"#), for: prefix + "vfs/stats")
 
         let session = StubbedSession.make()
         let (data, response) = try await session.data(
@@ -19,8 +19,8 @@ struct URLProtocolStubTests {
         #expect(String(data: data, encoding: .utf8) == #"{"diskCache":{"bytesUsed":42}}"#)
         #expect(URLProtocolStub.requestedURLs.contains(prefix + "vfs/stats"))
 
-        URLProtocolStub.responses.removeAll()
-        URLProtocolStub.requestedURLs.removeAll()
+        URLProtocolStub.removeResponse(for: prefix + "vfs/stats")
+        URLProtocolStub.clearRequests(prefix: prefix)
     }
 
     @Test func failsRequestsMatchingNoResponse() async {
@@ -34,6 +34,6 @@ struct URLProtocolStubTests {
             // Expected: URLError via didFailWithError.
             #expect((error as? URLError) != nil)
         }
-        URLProtocolStub.requestedURLs.removeAll()
+        URLProtocolStub.clearRequests(prefix: prefix)
     }
 }

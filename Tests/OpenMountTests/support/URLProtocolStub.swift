@@ -3,14 +3,64 @@ import Foundation
 /// URLProtocol-based HTTP stub: serves canned responses matched by URL
 /// prefix. Tests build a URLSession whose configuration uses this
 /// protocol, then inject that session into the service under test.
-/// State is process-global: tests that use it set responses up front and
-/// clear them when done (Swift Testing runs suites in parallel; prefix
-/// keys must be unique per test to avoid cross-talk).
+/// State is process-global and mutated from parallel test suites, so
+/// every access is lock-guarded: unsynchronized dictionary mutation
+/// crashes the whole run. Prefix keys should still be unique per test
+/// so parallel suites never read each other's canned responses.
 final class URLProtocolStub: URLProtocol {
-    /// Maps a URL absolute-string prefix to a (status, body) reply.
-    nonisolated(unsafe) static var responses: [String: (status: Int, body: String)] = [:]
-    /// Recorded request URLs, in order.
-    nonisolated(unsafe) static var requestedURLs: [String] = []
+    private static let lock = NSLock()
+    private static var storage: [String: (status: Int, body: String)] = [:]
+    private static var requestedStorage: [String] = []
+
+    /// Registers a canned reply for a URL prefix.
+    static func setResponse(_ reply: (status: Int, body: String), for urlPrefix: String) {
+        lock.lock()
+        storage[urlPrefix] = reply
+        lock.unlock()
+    }
+
+    /// Drops one canned reply.
+    static func removeResponse(for urlPrefix: String) {
+        lock.lock()
+        storage.removeValue(forKey: urlPrefix)
+        lock.unlock()
+    }
+
+    /// Drops every canned reply.
+    static func clearResponses() {
+        lock.lock()
+        storage.removeAll()
+        lock.unlock()
+    }
+
+    /// Snapshot of all canned replies (for assertions).
+    static var responses: [String: (status: Int, body: String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    /// Snapshot of every recorded request URL, in order (for assertions).
+    static var requestedURLs: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestedStorage
+    }
+
+    /// Forgets all recorded requests.
+    static func clearRequests() {
+        lock.lock()
+        requestedStorage.removeAll()
+        lock.unlock()
+    }
+
+    /// Forgets recorded requests under one URL prefix (parallel-safe
+    /// cleanup: other suites' entries survive).
+    static func clearRequests(prefix: String) {
+        lock.lock()
+        requestedStorage.removeAll { $0.hasPrefix(prefix) }
+        lock.unlock()
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
 
@@ -18,15 +68,18 @@ final class URLProtocolStub: URLProtocol {
 
     override func startLoading() {
         let url = request.url?.absoluteString ?? ""
-        Self.requestedURLs.append(url)
-        let match = Self.responses.first { url.hasPrefix($0.key) }
+        let match: (status: Int, body: String)?
+        Self.lock.lock()
+        Self.requestedStorage.append(url)
+        match = Self.storage.first { url.hasPrefix($0.key) }?.value
+        Self.lock.unlock()
         guard let match else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
         guard let response = HTTPURLResponse(
             url: request.url ?? URL(string: "http://stub")!,
-            statusCode: match.value.status,
+            statusCode: match.status,
             httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
         ) else {
@@ -34,7 +87,7 @@ final class URLProtocolStub: URLProtocol {
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(match.value.body.utf8))
+        client?.urlProtocol(self, didLoad: Data(match.body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
