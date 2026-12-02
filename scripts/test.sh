@@ -40,6 +40,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/WizardStateTests.swift
     Tests/OpenMountTests/MountStateMoreTests.swift
     Tests/OpenMountTests/ProviderCatalogMoreTests.swift
+    Tests/OpenMountTests/UtilitiesMoreTests.swift
     Tests/OpenMountTests/ShellTests.swift
     Tests/OpenMountTests/support/ViewProbe.swift
     Tests/OpenMountTests/ViewProbeTests.swift
