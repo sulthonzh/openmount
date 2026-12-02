@@ -342,6 +342,34 @@ struct MountManagerReauthTests {
 
 
     @MainActor
+    @Test func reauthorizeOnOneDriveRefreshesDriveIDAndTypeThroughTheGraph() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx, name: "One Graph", provider: .oneDrive)
+        // Default harness token carries an access_token, so the Graph
+        // discovery runs; the stubbed session answers with a valid drive.
+        let prefix = "https://graph.microsoft.com/"
+        URLProtocolStub.setResponse(
+            (200, #"{"id":"b!graph-drive","driveType":"personal"}"#), for: prefix)
+        defer { URLProtocolStub.removeResponse(for: prefix) }
+
+        let (manager, rclone, store, oauth) = makeHarness(fx, mountPath: drive.mountPath)
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+
+        await manager.reauthorize(
+            drive, oauth: oauth, resolverSession: StubbedSession.make())
+
+        let mounted = await waitFor(10) { manager.phase(for: drive.id) == .mounted }
+        #expect(mounted)
+        let update = fx.rcloneCalls().first { $0.contains("config update") }
+        #expect(update?.contains("drive_id b!graph-drive") == true)
+        #expect(update?.contains("drive_type personal") == true)
+
+        await manager.unmount(drive)
+    }
+
+    @MainActor
     @Test func reauthorizeSurfacesAGenericSignInFailure() async throws {
         let fx = Fixtures()
         defer { fx.cleanup() }

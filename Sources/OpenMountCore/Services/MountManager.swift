@@ -229,17 +229,14 @@ final class MountManager: ObservableObject {
             }
 
             // 2. Wait for rclone to exit by itself; escalate only if needed.
+            // LiveProcess.exitStatus(timeout:) already owns the escalation
+            // ladder (SIGTERM at the deadline, 3s grace, then SIGKILL), so
+            // when this call returns the process has ALWAYS exited; an
+            // additional isRunning ladder here would be unreachable (found
+            // by the 100% coverage program: 15 ladder entries, zero
+            // escalations ever taken).
             if let process = processes[id] {
                 _ = await process.exitStatus(timeout: 10)
-                if process.isRunning {
-                    Log.mount.info("rclone did not exit after unmount; terminating")
-                    process.terminate()
-                    _ = await process.exitStatus(timeout: 5)
-                }
-                if process.isRunning {
-                    process.forceKill()
-                    _ = await process.exitStatus(timeout: 3)
-                }
             } else if let pid = runtime(for: id).pid {
                 await waitForExternalExit(drive: drive, pid: pid)
             }
@@ -313,7 +310,10 @@ final class MountManager: ObservableObject {
     /// OneDrive the default drive is re-discovered and drive_id /
     /// drive_type refreshed alongside the token (rclone requires them).
     /// The OAuthService is passed in by the caller (the UI owns it).
-    func reauthorize(_ drive: CloudDrive, oauth: OAuthService) async {
+    /// resolverSession defaults to the token-private ephemeral session;
+    /// tests inject a stubbed one to drive the OneDrive drive-discovery
+    /// success path without live Microsoft Graph traffic.
+    func reauthorize(_ drive: CloudDrive, oauth: OAuthService, resolverSession: URLSession = AccountIdentityResolver.session) async {
         guard drive.provider.authKind == .oauth else { return }
         guard !phase(for: drive.id).isBusy else { return }
 
@@ -322,7 +322,7 @@ final class MountManager: ObservableObject {
             var parameters: [String: String] = ["token": token]
             if drive.provider == .oneDrive,
                let accessToken = AccountIdentityResolver.parseAccessToken(from: token),
-               let oneDrive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken) {
+               let oneDrive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken, session: resolverSession) {
                 parameters["drive_id"] = oneDrive.id
                 parameters["drive_type"] = oneDrive.driveType
             }
