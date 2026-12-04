@@ -87,12 +87,25 @@ struct ShellMoreTests {
     }
 
     @Test func pipeAccumulatorFlushesATrailingLineWithoutNewline() throws {
-        var lines: [String] = []
-        let lock = NSLock()
+        // Class box: a captured var array trips the Swift 6
+        // concurrent-mutation warning in CI logs.
+        final class LineBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String] = []
+            var all: [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
+            func append(_ line: String) {
+                lock.lock()
+                items.append(line)
+                lock.unlock()
+            }
+        }
+        let box = LineBox()
         let accumulator = PipeAccumulator(lineHandler: { line in
-            lock.lock()
-            lines.append(line)
-            lock.unlock()
+            box.append(line)
         })
 
         try accumulator.pipe.fileHandleForWriting.write(contentsOf: Data("no newline here".utf8))
@@ -101,15 +114,10 @@ struct ShellMoreTests {
         // The readability handler runs on its own queue; wait for the flush.
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
-            lock.lock()
-            let count = lines.count
-            lock.unlock()
-            if count == 1 { break }
+            if box.all.count == 1 { break }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        lock.lock()
-        defer { lock.unlock() }
-        #expect(lines == ["no newline here"])
+        #expect(box.all == ["no newline here"])
     }
 
     @Test func logFileTailThrowsForAMissingFile() {

@@ -705,7 +705,8 @@ struct AddConnectionView: View {
                     provider: state.provider,
                     remoteName: remoteName,
                     tokenJSON: token,
-                    rclone: rclone
+                    rclone: rclone,
+                    session: resolverSession
                 )
             } catch OAuthError.cancelled {
                 // Intentional cancel (Cancel sign-in button, provider

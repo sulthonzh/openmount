@@ -347,7 +347,8 @@ final class MountManager: ObservableObject {
                 provider: drive.provider,
                 remoteName: drive.remoteName,
                 tokenJSON: token,
-                rclone: rclone
+                rclone: rclone,
+                session: resolverSession
             ) {
                 for var sibling in store.drives where sibling.remoteName == drive.remoteName && sibling.accountLabel != label {
                     sibling.accountLabel = label

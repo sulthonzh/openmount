@@ -35,22 +35,24 @@ struct OAuthResolverTests {
     }
 
     @Test func googleEmailParsesASuccessfulResponse() async {
-        let prefix = "https://www.googleapis.com/"
-        URLProtocolStub.setResponse((200, #"{"user":{"emailAddress":"who@example.com"}}"#), for: prefix)
-        defer { URLProtocolStub.removeResponse(for: prefix) }
-
-        let email = await AccountIdentityResolver.googleEmail(
-            accessToken: "t", session: StubbedSession.make())
-        #expect(email == "who@example.com")
+        await StubLease.shared.withExclusiveResponse(
+            (200, #"{"user":{"emailAddress":"who@example.com"}}"#),
+            for: "https://www.googleapis.com/"
+        ) {
+            let email = await AccountIdentityResolver.googleEmail(
+                accessToken: "t", session: StubbedSession.make())
+            #expect(email == "who@example.com")
+        }
     }
 
     @Test func dropboxEmailParsesASuccessfulResponse() async {
-        let prefix = "https://api.dropboxapi.com/"
-        URLProtocolStub.setResponse((200, #"{"email":"who@dropbox.example"}"#), for: prefix)
-        defer { URLProtocolStub.removeResponse(for: prefix) }
-
-        let email = await AccountIdentityResolver.dropboxEmail(
-            accessToken: "t", session: StubbedSession.make())
-        #expect(email == "who@dropbox.example")
+        await StubLease.shared.withExclusiveResponse(
+            (200, #"{"email":"who@dropbox.example"}"#),
+            for: "https://api.dropboxapi.com/"
+        ) {
+            let email = await AccountIdentityResolver.dropboxEmail(
+                accessToken: "t", session: StubbedSession.make())
+            #expect(email == "who@dropbox.example")
+        }
     }
 }

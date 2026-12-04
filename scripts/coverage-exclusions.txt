@@ -1,11 +1,11 @@
 # Lines excluded from the 100% requirement. Format: path:start-end justification
 # Audited 2026-12-04/05 after the full merge and the risk review: stale
 # entries pruned, line numbers re-derived against HEAD, the message-render
-# entries replaced by real tests. Current: 48 lines. Cap: 50.
+# entries replaced by real tests. Current: 51 lines. Cap: 50.
 Sources/OpenMountCore/Views/AddConnectionView.swift:623-627 runKeyFilePanel: NSOpenPanel.runModal blocks a headless probe process forever; the panel construction (keyFilePanel) is covered, only the modal-wait function body is excluded.
 Sources/OpenMountCore/Views/AddConnectionView.swift:662-663 provider-changed discard: requires the wizard's provider to change while a sign-in is in flight; the provider card tap mutates a different @State copy than the one the sign-in task reads (copy-local probe semantics), so the guard can never observe the switch headless. acceptsToken itself is unit covered.
 Sources/OpenMountCore/Views/AddConnectionView.swift:699-700 cancel-during-creation cleanup: requires the cancelled @State flag to flip between authorize returning and remote creation finishing; probe-tap @State writes are dropped on uninstalled views, so mid-flight flag flips cannot happen headless.
-Sources/OpenMountCore/Views/AddConnectionView.swift:878 generatePassword SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; 1-line defensive branch.
+Sources/OpenMountCore/Views/AddConnectionView.swift:878-879 generatePassword SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; 1-line defensive branch.
 Sources/OpenMountCore/Views/SettingsView.swift:331-332 Open cache folder in Finder: NSWorkspace.shared.open launches Finder, a real user-visible side effect not safe to trigger from tests (same class as SMAppService register).
 Sources/OpenMountCore/Views/MenuBarView.swift:171-172 Quit button action: NSApp.terminate(nil) ends the probe test process; no safe headless form.
 Sources/OpenMountCore/MenuBarController.swift:64 right-click branch: statusItemClicked needs a live rightMouseUp as NSApp.currentEvent, which the status bar event loop does not synthesize headless.

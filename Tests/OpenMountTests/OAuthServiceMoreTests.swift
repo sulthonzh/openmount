@@ -323,17 +323,17 @@ struct OAuthServiceMoreTests {
                 accessToken: "bogus", session: StubbedSession.make())
             #expect(drive == nil)
         }
-        URLProtocolStub.setResponse((401, "denied"), for: google)
-        defer { URLProtocolStub.removeResponse(for: google) }
-        let email = await AccountIdentityResolver.googleEmail(
-            accessToken: "bogus", session: StubbedSession.make())
-        #expect(email == nil)
+        await StubLease.shared.withExclusiveResponse((401, "denied"), for: google) {
+            let email = await AccountIdentityResolver.googleEmail(
+                accessToken: "bogus", session: StubbedSession.make())
+            #expect(email == nil)
+        }
 
-        URLProtocolStub.setResponse((404, "nope"), for: dropbox)
-        defer { URLProtocolStub.removeResponse(for: dropbox) }
-        let dropboxEmail = await AccountIdentityResolver.dropboxEmail(
-            accessToken: "bogus", session: StubbedSession.make())
-        #expect(dropboxEmail == nil)
+        await StubLease.shared.withExclusiveResponse((404, "nope"), for: dropbox) {
+            let dropboxEmail = await AccountIdentityResolver.dropboxEmail(
+                accessToken: "bogus", session: StubbedSession.make())
+            #expect(dropboxEmail == nil)
+        }
     }
 
     /// resolve() reaches the provider lookups when no remote identity is
@@ -347,24 +347,26 @@ struct OAuthServiceMoreTests {
             binaries: fx.fakeBinaries([:])
         )
 
-        let google = "https://www.googleapis.com/"
-        URLProtocolStub.setResponse(
-            (200, #"{"user":{"emailAddress":"who@gmail.example"}}"#), for: google)
-        defer { URLProtocolStub.removeResponse(for: google) }
-        let googleLabel = await AccountIdentityResolver.resolve(
-            provider: .googleDrive, remoteName: nil,
-            tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
-            session: StubbedSession.make())
-        #expect(googleLabel == "who@gmail.example")
+        await StubLease.shared.withExclusiveResponse(
+            (200, #"{"user":{"emailAddress":"who@gmail.example"}}"#),
+            for: "https://www.googleapis.com/"
+        ) {
+            let googleLabel = await AccountIdentityResolver.resolve(
+                provider: .googleDrive, remoteName: nil,
+                tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
+                session: StubbedSession.make())
+            #expect(googleLabel == "who@gmail.example")
+        }
 
-        let dropbox = "https://api.dropboxapi.com/"
-        URLProtocolStub.setResponse(
-            (200, #"{"email":"who@dropbox.example"}"#), for: dropbox)
-        defer { URLProtocolStub.removeResponse(for: dropbox) }
-        let dropboxLabel = await AccountIdentityResolver.resolve(
-            provider: .dropbox, remoteName: nil,
-            tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
-            session: StubbedSession.make())
-        #expect(dropboxLabel == "who@dropbox.example")
+        await StubLease.shared.withExclusiveResponse(
+            (200, #"{"email":"who@dropbox.example"}"#),
+            for: "https://api.dropboxapi.com/"
+        ) {
+            let dropboxLabel = await AccountIdentityResolver.resolve(
+                provider: .dropbox, remoteName: nil,
+                tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
+                session: StubbedSession.make())
+            #expect(dropboxLabel == "who@dropbox.example")
+        }
     }
 }

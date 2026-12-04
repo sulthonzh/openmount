@@ -294,9 +294,9 @@ swift test            # canonical SwiftPM path (Xcode 16+ / healthy toolchains)
 ### Testing model
 
 The suite runs the ENTIRE OpenMountCore module under a ratcheting line
-coverage gate (`scripts/test.sh` instruments with LLVM coverage and
-`scripts/check-coverage.sh, uncovered.sh, coverage exclusions` fails the run below the threshold in
-`scripts/coverage-threshold.txt`; the target is 100% of instrumentable
+coverage gate: `scripts/test.sh` instruments with LLVM coverage and
+`scripts/check-coverage.sh` fails the run below the threshold in
+`scripts/coverage-threshold.txt` (the target is 100% of instrumentable
 lines). Three tiers:
 
 1. **Logic** (models, parsers, command builders, state machines) as pure

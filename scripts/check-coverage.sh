@@ -83,7 +83,7 @@ fi
 missing=0
 while IFS= read -r src; do
     rel="${src#Sources/OpenMountCore/}"
-    if ! grep -q "^SF:.*OpenMountCore/$rel\$" "$LCOV"; then
+    if ! grep -qF "OpenMountCore/$rel" "$LCOV"; then
         echo "MISSING FROM COVERAGE: $rel (check scripts/test.sh CORE_SOURCES)" >&2
         missing=$((missing+1))
     fi

@@ -217,18 +217,17 @@ enum AccountIdentityResolver {
             return identity.label
         }
         switch provider {
-        case .googleDrive, .dropbox, .oneDrive:
-            guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
-            switch provider {
-            case .googleDrive:
-                return await googleEmail(accessToken: accessToken, session: session)
-            case .dropbox:
-                return await dropboxEmail(accessToken: accessToken, session: session)
-            default:
-                return microsoftEmail(fromAccessToken: accessToken)
-            }
         case .s3, .sftp:
             return nil
+        case .googleDrive:
+            guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
+            return await googleEmail(accessToken: accessToken, session: session)
+        case .dropbox:
+            guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
+            return await dropboxEmail(accessToken: accessToken, session: session)
+        case .oneDrive:
+            guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
+            return microsoftEmail(fromAccessToken: accessToken)
         }
     }
 
