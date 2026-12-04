@@ -731,6 +731,70 @@ struct SettingsViewTests {
         #expect(FileManager.default.fileExists(atPath: driveCache.path))
     }
 
+    @Test func cacheTabShowsBytesForAMountedDriveWithStats() async {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        // The mount script carries the RC notice line so the runtime's
+        // rcPort is parsed and the stats poller starts; the injected RC
+        // factory stubs the transport with a canned diskCache size.
+        let drive = makeDrive(fx)
+        let normalized = RcloneService.normalizeMountPath(drive.mountPath)
+        let marker = fx.root.appendingPathComponent("mount-live").path
+        let mountScript = """
+        #!/bin/bash
+        echo "$@" >> "\(fx.root.path)/rclone-calls.log"
+        case "$*" in
+          *"--log-file"*)
+            log=""
+            prev=""
+            for a in "$@"; do
+              if [ "$prev" = "--log-file" ]; then log="$a"; fi
+              prev="$a"
+            done
+            echo "2026/12/01 10:00:00 INFO : Mount succeeded" >> "$log"
+            echo "NOTICE : Serving remote control on http://127.0.0.1:4242/" >> "$log"
+            touch "\(marker)"
+            exec sleep 40
+            ;;
+        esac
+        exit 0
+        """
+        let tableScript = """
+        #!/bin/bash
+        if [ -f "\(marker)" ]; then
+          echo "gdrive: on \(normalized) (nfs): mounted"
+        fi
+        exit 0
+        """
+        let stubPrefix = "http://127.0.0.1:4242/"
+        URLProtocolStub.setResponse(
+            (200, #"{"diskCache":{"bytesUsed":5242880}}"#), for: stubPrefix + "vfs/stats")
+        defer { URLProtocolStub.removeResponse(for: stubPrefix + "vfs/stats") }
+
+        let binaries = fx.fakeBinaries(["rclone-mount": mountScript, "mount": tableScript])
+        let store = ConfigStore(directory: fx.root)
+        let rclone = RcloneService(
+            configURL: fx.root.appendingPathComponent("rclone.conf"), binaries: binaries)
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone-mount"))
+        let dependencies = DependencyManager(
+            directory: fx.root, binaries: binaries, session: StubbedSession.make())
+        let mounts = MountManager(
+            store: store, rclone: rclone, dependencies: dependencies,
+            rcClientFactory: { RcloneRCClient(port: $0, credentials: $1, session: StubbedSession.make()) }
+        )
+        store.upsert(drive)
+        await mounts.mount(drive)
+        await waitFor { mounts.phase(for: drive.id) == .mounted }
+        #expect(mounts.phase(for: drive.id) == .mounted)
+
+        // The poller's first tick is the production 20s interval.
+        await waitFor(25) { mounts.runtime(for: drive.id).cacheBytes != nil }
+        #expect(mounts.runtime(for: drive.id).cacheBytes == 5_242_880)
+
+        let view = CacheSettingsTab(store: store, mounts: mounts, legacyCacheRoot: fx.root)
+        #expect(allTexts(in: view.body).contains { $0.contains("MB") && $0.contains("5") })
+    }
+
     @Test func cacheTabMountedDriveShowsTheWarning() async {
         let fx = Fixtures()
         defer { fx.cleanup() }

@@ -348,19 +348,22 @@ struct MountManagerReauthTests {
         let drive = makeDrive(fx, name: "One Graph", provider: .oneDrive)
         // Default harness token carries an access_token, so the Graph
         // discovery runs; the stubbed session answers with a valid drive.
-        let prefix = "https://graph.microsoft.com/"
-        URLProtocolStub.setResponse(
-            (200, #"{"id":"b!graph-drive","driveType":"personal"}"#), for: prefix)
-        defer { URLProtocolStub.removeResponse(for: prefix) }
-
+        // The graph endpoint is a FIXED URL shared across suites; the
+        // lease serializes this stub with the wizard's graph test.
         let (manager, rclone, store, oauth) = makeHarness(fx, mountPath: drive.mountPath)
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
 
-        await manager.reauthorize(
-            drive, oauth: oauth, resolverSession: StubbedSession.make())
-
-        let mounted = await waitFor(10) { manager.phase(for: drive.id) == .mounted }
+        let mounted = await StubLease.shared.withExclusiveResponse(
+            (200, #"{"id":"b!graph-drive","driveType":"personal"}"#),
+            for: "https://graph.microsoft.com/"
+        ) { () async -> Bool in
+            await manager.reauthorize(
+                drive, oauth: oauth, resolverSession: StubbedSession.make())
+            return await MainActor.run {
+                manager.phase(for: drive.id) == .mounted
+            }
+        }
         #expect(mounted)
         let update = fx.rcloneCalls().first { $0.contains("config update") }
         #expect(update?.contains("drive_id b!graph-drive") == true)
