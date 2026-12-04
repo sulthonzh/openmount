@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import ServiceManagement
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// LoginItemManager's state machine driven by a configurable fake:
 /// every SMAppService status maps to the right enabled flag and
 /// description, and register/unregister failures refresh state before

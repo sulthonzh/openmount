@@ -1,6 +1,10 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// The fixture machinery itself: fake binaries execute for real through
 /// Shell, stdout round trips, invocation logs record, and every path in
 /// the injected table stays inside the temp root (hermeticity).

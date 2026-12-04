@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import Darwin
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 
 
 /// MountManager behaviors whose production timing cannot be compressed:

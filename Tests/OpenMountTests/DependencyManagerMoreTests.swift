@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import CryptoKit
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// DependencyManager against fake binaries, fake brew/unzip/xattr/
 /// osascript scripts, and stubbed HTTP: detection refresh, Homebrew and
 /// direct-download rclone installs with checksum verification, managed

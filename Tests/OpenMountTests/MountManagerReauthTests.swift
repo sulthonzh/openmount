@@ -1,6 +1,10 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 
 
 /// MountManager.reauthorize end to end against a fake rclone: the OAuth

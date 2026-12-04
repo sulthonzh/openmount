@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import SwiftUI
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// OnboardingView rendering coverage: every rclone dependency state
 /// (checking, missing, ok, installing, failed), the FUSE-T install
 /// button flow, the macFUSE section, and the @State error/working
@@ -199,22 +203,26 @@ struct OnboardingViewTests {
         install?.tap()
         await waitFor(10) { isFailed(dependencies.fuseTState) }
         #expect(isFailed(dependencies.fuseTState))
-        await waitFor { allTexts(in: makeView(dependencies, fx).body).contains("fuse-t") }
         #expect(ViewProbe.imageSymbols(in: makeView(dependencies, fx).body).contains("xmark.circle.fill"))
     }
 
-    @Test func macFuseSectionRendersTheDetectedBranch() {
+    @Test func macFuseSectionRendersBothBranchesDeterministically() async {
         let fx = Fixtures()
         defer { fx.cleanup() }
-        let dependencies = DependencyManager(directory: fx.root, binaries: fx.fakeBinaries([:]))
-        let view = makeView(dependencies, fx)
-        let texts = allTexts(in: view.body)
-        // The coverage runner has macFUSE installed, so the detected
-        // branch renders here; the not-installed branch is excluded.
-        if dependencies.macFuseState.isOK {
-            #expect(texts.contains { $0.contains("Detected. OpenMount will use it") })
-        } else {
-            #expect(texts.contains { $0.contains("Not installed. Installing macFUSE") })
-        }
+        // Absent marker: the not-installed branch renders.
+        let absent = DependencyManager(directory: fx.root, binaries: fx.fakeBinaries([:]))
+        await absent.refresh()
+        #expect(!absent.macFuseState.isOK)
+        let absentTexts = allTexts(in: makeView(absent, fx).body)
+        #expect(absentTexts.contains { $0.contains("Not installed. Installing macFUSE") })
+
+        // Present marker (the injected probe path): the detected branch.
+        try? "x".data(using: .utf8)?.write(
+            to: fx.root.appendingPathComponent("fake-bin/macfuse-present"))
+        let present = DependencyManager(directory: fx.root, binaries: fx.fakeBinaries([:]))
+        await present.refresh()
+        #expect(present.macFuseState.isOK)
+        let presentTexts = allTexts(in: makeView(present, fx).body)
+        #expect(presentTexts.contains { $0.contains("Detected. OpenMount will use it") })
     }
 }

@@ -1,6 +1,10 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// RcloneService against fake binaries and stubbed HTTP: real process
 /// spawning end to end, remote CRUD, mount lifecycle, unmount escalation,
 /// mount table reads, orphan pid matching, and the RC JSON client.

@@ -1,6 +1,10 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// MountManager end to end against fake binaries: the mount state machine
 /// (mount/unmount/toggle), mount-point guards, failure rollback, drive
 /// removal, launch reconciliation, watchers, and health checks. Mount

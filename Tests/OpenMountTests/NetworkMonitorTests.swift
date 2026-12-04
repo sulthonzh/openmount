@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import AppKit
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// NetworkMonitor's wiring: the Bool path handler reaches
 /// onNetworkChange on the main actor, synthetic NSWorkspace wake and
 /// sleep notifications flow through the observers, the real

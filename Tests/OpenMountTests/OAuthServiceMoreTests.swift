@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import Darwin
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// OAuthService against fake rclone binaries: the authorize handshake
 /// (token capture, busy guard, cancel, port conflict, spawn failure),
 /// the orphaned sign-in sweep with pids only ever at 4000000+, and the

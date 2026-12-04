@@ -1,13 +1,12 @@
 # Lines excluded from the 100% requirement. Format: path:start-end justification
-# Audited 2026-12-04 after the full merge: stale entries pruned (covered
-# lines), line numbers re-derived against HEAD. Cap: 60 lines.
-Sources/OpenMountCore/Views/AddConnectionView.swift:623-631 runKeyFilePanel: NSOpenPanel.runModal blocks a headless probe process forever; the injected pickKeyFile seam is tested with fixture closures, the production default cannot run headless.
-Sources/OpenMountCore/Views/AddConnectionView.swift:656-657 provider-changed discard: requires the wizard's provider to change while a sign-in is in flight; the provider card tap mutates a different @State copy than the one the sign-in task reads (copy-local probe semantics), so the guard can never observe the switch headless. acceptsToken itself is unit covered.
-Sources/OpenMountCore/Views/AddConnectionView.swift:693-694 cancel-during-creation cleanup: requires the cancelled @State flag to flip between authorize returning and remote creation finishing; probe-tap @State writes are dropped on uninstalled views, so mid-flight flag flips cannot happen headless.
-Sources/OpenMountCore/Views/AddConnectionView.swift:872 generatePassword SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; 1-line defensive branch.
-Sources/OpenMountCore/Views/SettingsView.swift:221-224 rclone-section message label: renders only when the @State message is non-nil at body time; the message-writing lines (operation tasks) execute and are covered, but @State writes from tasks are invisible to body reads on uninstalled probe views (verified: wrapper _value set, body read nil). The real app renders these lines; see the ViewProbe copy-local semantics note.
+# Audited 2026-12-04/05 after the full merge and the risk review: stale
+# entries pruned, line numbers re-derived against HEAD, the message-render
+# entries replaced by real tests. Current: 48 lines. Cap: 50.
+Sources/OpenMountCore/Views/AddConnectionView.swift:623-627 runKeyFilePanel: NSOpenPanel.runModal blocks a headless probe process forever; the panel construction (keyFilePanel) is covered, only the modal-wait function body is excluded.
+Sources/OpenMountCore/Views/AddConnectionView.swift:662-663 provider-changed discard: requires the wizard's provider to change while a sign-in is in flight; the provider card tap mutates a different @State copy than the one the sign-in task reads (copy-local probe semantics), so the guard can never observe the switch headless. acceptsToken itself is unit covered.
+Sources/OpenMountCore/Views/AddConnectionView.swift:699-700 cancel-during-creation cleanup: requires the cancelled @State flag to flip between authorize returning and remote creation finishing; probe-tap @State writes are dropped on uninstalled views, so mid-flight flag flips cannot happen headless.
+Sources/OpenMountCore/Views/AddConnectionView.swift:878 generatePassword SecRandomCopyBytes failure fallback: secure RNG failure cannot be forced without an RNG injection seam; 1-line defensive branch.
 Sources/OpenMountCore/Views/SettingsView.swift:331-332 Open cache folder in Finder: NSWorkspace.shared.open launches Finder, a real user-visible side effect not safe to trigger from tests (same class as SMAppService register).
-Sources/OpenMountCore/Views/SettingsView.swift:343-344 cache-section message: same @State message-render condition as 221-224.
 Sources/OpenMountCore/Views/MenuBarView.swift:171-172 Quit button action: NSApp.terminate(nil) ends the probe test process; no safe headless form.
 Sources/OpenMountCore/MenuBarController.swift:64 right-click branch: statusItemClicked needs a live rightMouseUp as NSApp.currentEvent, which the status bar event loop does not synthesize headless.
 Sources/OpenMountCore/MenuBarController.swift:72 performClose-on-shown: NSPopover cannot present headless (isShown stays false after show, spike-verified).
@@ -21,4 +20,4 @@ Sources/OpenMountCore/Services/Shell.swift:84 ProcessWaiter exitStatus continuat
 Sources/OpenMountCore/Services/Shell.swift:229 catch-block closing brace in the poller task: the catch body always returns, so the post-catch continuation region is structurally unreachable; a rare counter attribution (0,0,1 across stability runs) makes it flap rather than stay at zero.
 Sources/OpenMountCore/Services/Shell.swift:281-282 LogFileTail stopped-flag race: a readability callback that started before stop() and reaches the lock after it (in-flight callback window). Probabilistic; excluded for determinism.
 Sources/OpenMountCore/Services/Shell.swift:403 closing brace of the while-true poll loop: the loop exits only via return statements, so the natural loop-exit region is structurally unreachable.
-Sources/OpenMountCore/Services/SystemBinaries.swift:39 live table environmentPath: swiftc constant-folds the lazy static initializer so the counter never increments, though the values are directly asserted by ShellMoreTests.
+Sources/OpenMountCore/Services/SystemBinaries.swift:44 live table environmentPath: swiftc constant-folds the lazy static initializer so the counter never increments, though the values are directly asserted by ShellMoreTests.

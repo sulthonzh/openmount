@@ -3,6 +3,10 @@ import Foundation
 import SwiftUI
 import ServiceManagement
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// SettingsView coverage across its four tabs: General (login item via a
 /// fake service + store settings toggles), Engine (rclone dependency
 /// states, managed updates, custom path), Cache (drive rows, clear
@@ -534,6 +538,56 @@ struct SettingsViewTests {
         }
     }
 
+    @Test func engineTabMessageLabelRenders() {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let world = makeWorld(fx)
+        // Failure-flavored message renders the xmark symbol; success
+        // renders the checkmark (init-injected @State initial values).
+        let failed = BinariesSettingsTab(
+            store: world.store, dependencies: world.dependencies,
+            rclone: world.rclone, message: "install failed somehow")
+        let failedTexts = allTexts(in: failed.body)
+        #expect(failedTexts.contains("install failed somehow"))
+        #expect(ViewProbe.imageSymbols(in: failed.body).contains("xmark.circle"))
+
+        let ok = BinariesSettingsTab(
+            store: world.store, dependencies: world.dependencies,
+            rclone: world.rclone, message: "rclone installed.")
+        #expect(allTexts(in: ok.body).contains("rclone installed."))
+        #expect(ViewProbe.imageSymbols(in: ok.body).contains("checkmark.circle"))
+    }
+
+    @Test func cacheTabMessageRenders() {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let world = makeWorld(fx)
+        let view = CacheSettingsTab(
+            store: world.store, mounts: world.mounts,
+            legacyCacheRoot: fx.root, message: "Cache cleared.")
+        #expect(allTexts(in: view.body).contains("Cache cleared."))
+    }
+
+    @Test func engineTabFuseRowsRenderDetectedWhenPresent() async {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        // The injected probe path exists, so both fuse rows report
+        // Detected (deterministic on any machine). makeWorld first: it
+        // creates the fake-bin directory the markers live in.
+        let world = makeWorld(fx)
+        try? "x".data(using: .utf8)?.write(
+            to: fx.root.appendingPathComponent("fake-bin/fuse-t-present"))
+        try? "x".data(using: .utf8)?.write(
+            to: fx.root.appendingPathComponent("fake-bin/macfuse-present"))
+        await world.dependencies.refresh()
+        #expect(world.dependencies.fuseTState.isOK)
+        #expect(world.dependencies.macFuseState.isOK)
+        let view = BinariesSettingsTab(
+            store: world.store, dependencies: world.dependencies, rclone: world.rclone)
+        let texts = allTexts(in: view.body)
+        #expect(texts.contains("Detected"))
+    }
+
     @Test func engineTabFuseRowsCoverMissingAndFailureStates() async {
         let fx = Fixtures()
         defer { fx.cleanup() }
@@ -643,11 +697,14 @@ struct SettingsViewTests {
         try? "x".data(using: .utf8)!.write(to: legacyLocked)
         _ = try? await Shell.run("/usr/bin/chflags", ["uchg", locked.path, legacyLocked.path], timeout: 10)
 
+        // A removable sibling next to the locked file: the clear runs
+        // (and removes it) even though the locked file survives.
+        let sibling = driveCache.appendingPathComponent("sibling")
+        try? "x".data(using: .utf8)!.write(to: sibling)
         let view = CacheSettingsTab(
             store: world.store, mounts: world.mounts, legacyCacheRoot: fx.root)
         probeButtons(in: view.body).first { $0.labelText == "Clear all VFS caches" }?.tap()
-        await waitFor { fx.rcloneCalls().count >= 0 || true }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        await waitFor { !FileManager.default.fileExists(atPath: sibling.path) }
         // The locked files survived the cleanup attempt.
         #expect(FileManager.default.fileExists(atPath: locked.path))
         #expect(FileManager.default.fileExists(atPath: legacyLocked.path))
@@ -752,7 +809,7 @@ struct SettingsViewTests {
               prev="$a"
             done
             echo "2026/12/01 10:00:00 INFO : Mount succeeded" >> "$log"
-            echo "NOTICE : Serving remote control on http://127.0.0.1:4242/" >> "$log"
+            echo "NOTICE : Serving remote control on http://127.0.0.1:4343/" >> "$log"
             touch "\(marker)"
             exec sleep 40
             ;;
@@ -766,7 +823,7 @@ struct SettingsViewTests {
         fi
         exit 0
         """
-        let stubPrefix = "http://127.0.0.1:4242/"
+        let stubPrefix = "http://127.0.0.1:4343/"
         URLProtocolStub.setResponse(
             (200, #"{"diskCache":{"bytesUsed":5242880}}"#), for: stubPrefix + "vfs/stats")
         defer { URLProtocolStub.removeResponse(for: stubPrefix + "vfs/stats") }

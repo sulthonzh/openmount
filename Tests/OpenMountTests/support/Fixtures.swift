@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// Hermetic test fixtures: per-test temp directory trees and fake-binary
 /// scripts. Everything lives under the system temp dir; tests never touch
 /// the real /Volumes or system binaries (the injected SystemBinaries
@@ -38,7 +42,9 @@ struct Fixtures {
             osascript: bin.appendingPathComponent("osascript").path,
             brewSearchPaths: [bin.appendingPathComponent("brew").path],
             rcloneSearchPaths: [bin.appendingPathComponent("rclone").path],
-            environmentPath: ""
+            environmentPath: "",
+            fuseTSearchPaths: [bin.appendingPathComponent("fuse-t-present").path],
+            macFUSEPaths: [bin.appendingPathComponent("macfuse-present").path]
         )
     }
 

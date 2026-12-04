@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import SwiftUI
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// MenuBarView and DriveRow rendering coverage (constructor-injected,
 /// probed as plain values). Dependency states are driven through real
 /// DependencyManager flows against fake binaries; mount/unmount flows
@@ -103,8 +107,8 @@ struct MenuBarViewTests {
     }
 
     /// Homebrew install with a brew binary that fails: setRcloneFailed
-    /// turns rcloneState into .failed (the brewNotFound guard throws
-    /// before any state change, so a MISSING brew never reaches it).
+    /// turns rcloneState into .failed (a MISSING brew also lands in the
+    /// failed state since the brewNotFound fix).
     private func failedDependencies(_ fx: Fixtures) async -> DependencyManager {
         let dependencies = DependencyManager(
             directory: fx.root,

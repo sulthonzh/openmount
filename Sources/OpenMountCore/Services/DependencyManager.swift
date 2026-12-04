@@ -110,10 +110,10 @@ final class DependencyManager: ObservableObject {
             Log.deps.info("rclone not found")
         }
 
-        fuseTState = Self.fuseTPresent()
+        fuseTState = Self.fuseTPresent(paths: binaries.fuseTSearchPaths)
             ? .ok(path: "/usr/local/lib (FUSE-T)", version: "")
             : .missing
-        macFuseState = Self.macFUSEPresent()
+        macFuseState = Self.macFUSEPresent(paths: binaries.macFUSEPaths)
             ? .ok(path: "/Library/Filesystems/macfuse.fs", version: "")
             : .missing
     }
@@ -143,18 +143,19 @@ final class DependencyManager: ObservableObject {
         return nil
     }
 
-    static func fuseTPresent() -> Bool {
-        let candidates = [
-            "/usr/local/lib/libfuse-t.dylib",
-            "/usr/local/lib/libfuse-t.2.dylib",
-            "/usr/local/bin/fuse-t",
-        ]
-        return candidates.contains { FileManager.default.fileExists(atPath: $0) }
+    static func fuseTPresent(paths: [String] = [
+        "/usr/local/lib/libfuse-t.dylib",
+        "/usr/local/lib/libfuse-t.2.dylib",
+        "/usr/local/bin/fuse-t",
+    ]) -> Bool {
+        paths.contains { FileManager.default.fileExists(atPath: $0) }
     }
 
-    static func macFUSEPresent() -> Bool {
-        FileManager.default.fileExists(atPath: "/Library/Filesystems/macfuse.fs")
-            || FileManager.default.fileExists(atPath: "/usr/local/lib/libfuse.2.dylib")
+    static func macFUSEPresent(paths: [String] = [
+        "/Library/Filesystems/macfuse.fs",
+        "/usr/local/lib/libfuse.2.dylib",
+    ]) -> Bool {
+        paths.contains { FileManager.default.fileExists(atPath: $0) }
     }
 
     func locateBrew() -> URL? {

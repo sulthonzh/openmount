@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import AppKit
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// MenuBarController coverage in a headless CLI process. The icon is
 /// asserted by comparing TIFF renderings of SF Symbol images (symbol
 /// NSImages have no image name). Runtime changes reach updateIcon through

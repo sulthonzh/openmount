@@ -23,6 +23,11 @@ struct SystemBinaries: Equatable {
     /// PATH scanned as a last resort for rclone. A string (not a list) so
     /// tests can pin it to empty for hermetic .missing runs.
     var environmentPath: String
+    /// FUSE-T presence probe paths (injectable so tests render both
+    /// branches without the real kexts installed).
+    var fuseTSearchPaths: [String]
+    /// macFUSE presence probe paths.
+    var macFUSEPaths: [String]
 
     /// The real system paths.
     static let live = SystemBinaries(
@@ -36,6 +41,15 @@ struct SystemBinaries: Equatable {
         osascript: "/usr/bin/osascript",
         brewSearchPaths: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"],
         rcloneSearchPaths: ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"],
-        environmentPath: ProcessInfo.processInfo.environment["PATH"] ?? ""
+        environmentPath: ProcessInfo.processInfo.environment["PATH"] ?? "",
+        fuseTSearchPaths: [
+            "/usr/local/lib/libfuse-t.dylib",
+            "/usr/local/lib/libfuse-t.2.dylib",
+            "/usr/local/bin/fuse-t",
+        ],
+        macFUSEPaths: [
+            "/Library/Filesystems/macfuse.fs",
+            "/usr/local/lib/libfuse.2.dylib",
+        ]
     )
 }

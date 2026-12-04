@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import Darwin
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// Remaining Shell concurrency edges: timeout error surfacing, the
 /// timeout SIGKILL escalation for TERM-ignoring processes, the no-timeout
 /// path, ProcessWaiter re-attach and attach-after-exit, PipeAccumulator

@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import SwiftUI
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// AddConnectionView (the setup wizard) rendering and flow coverage.
 /// The view is constructor-injected and probed as a plain value; @State
 /// is copy-local for probe-rendered views, so action closures are tapped
@@ -558,7 +562,7 @@ struct AddConnectionViewTests {
         #expect(probeButtons(in: labeled.body).contains { $0.labelText == "Sign in again" })
     }
 
-    @Test func oauthSignInCapturesTokenAndCreatesTheRemote() async {
+    @Test func oauthSignInCapturesTokenButCreatesNoRemoteWithoutState() async {
         let fx = Fixtures()
         defer { fx.cleanup() }
         let authorizeScript = """
@@ -583,6 +587,10 @@ struct AddConnectionViewTests {
         await waitFor { world.oauth.phase == .captured }
         #expect(world.oauth.phase == .captured)
         #expect(fx.rcloneCalls().contains { $0.contains("authorize drive") })
+        // The probe harness drops the in-task @State token write, so the
+        // flow ends at the noToken catch: give the task a beat to settle
+        // before the negative assertion.
+        try? await Task.sleep(nanoseconds: 400_000_000)
         #expect(!fx.rcloneCalls().contains { $0.contains("config create") })
     }
 
@@ -695,6 +703,14 @@ struct AddConnectionViewTests {
         #expect(fx.rcloneCalls().contains { $0.contains("authorize drive") })
         #expect(fx.rcloneCalls().contains { $0.contains("userinfo") })
         #expect(!fx.rcloneCalls().contains { $0.contains("config create") })
+    }
+
+    @Test func keyFilePanelIsConfiguredForSingleFileSelection() {
+        let panel = AddConnectionView.keyFilePanel()
+        #expect(panel.canChooseFiles)
+        #expect(!panel.canChooseDirectories)
+        #expect(!panel.allowsMultipleSelection)
+        #expect(panel.prompt == "Choose")
     }
 
     @Test func oauthSignInWithoutABinarySurfacesTheError() async {
@@ -1002,13 +1018,6 @@ struct AddConnectionViewTests {
         // alphabet (SecRandom success path).
         let generate = probeButtons(in: crypt.body).first { $0.labelText == "Generate Strong Password" }
         generate?.tap()
-
-        // TEMP DEBUG: dump the filename picker node children.
-        for node in findNodes(crypt.body, prefix: "Picker<") {
-            for child in Mirror(reflecting: node).children {
-                print("DEBUG-PICKER child:", child.label ?? "_", String(describing: type(of: child.value)))
-            }
-        }
 
         // Salt field binding reads and writes.
         let salt: Binding<String>? = firstBinding(crypt.body, nodePrefix: "SecureField", labels: ["_text"])

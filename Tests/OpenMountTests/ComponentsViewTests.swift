@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import SwiftUI
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// Components.swift rendering coverage: StatusDot, ProviderIcon,
 /// DriveStatusText, LogSheet, ProviderCard, and LabeledRow are probed as
 /// plain values (constructor-injected, no SwiftUI hierarchy).

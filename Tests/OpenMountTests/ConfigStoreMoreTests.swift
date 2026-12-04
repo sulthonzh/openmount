@@ -1,6 +1,10 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// Remaining ConfigStore behaviors: account summary identity and title
 /// fallbacks, the real default directory, load() branches (newer-version
 /// warning, corrupt JSON), persist() failure tolerance, upsert's

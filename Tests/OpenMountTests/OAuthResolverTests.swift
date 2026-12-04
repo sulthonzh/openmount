@@ -1,9 +1,13 @@
 import Testing
 import Foundation
 
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
+
 /// Resolver success paths and the provider-kind branches of resolve(),
-/// driven through the stubbed session seam (the real session stays
-/// private and token-private).
+/// driven through the session seam (tests inject a stubbed transport;
+/// the default stays the token-private ephemeral session).
 @Suite
 struct OAuthResolverTests {
 

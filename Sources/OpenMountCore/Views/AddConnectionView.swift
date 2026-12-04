@@ -621,13 +621,19 @@ struct AddConnectionView: View {
     /// The real file picker, isolated from the flow above so tests can
     /// stub it out (runModal cannot run in a headless probe process).
     static func runKeyFilePanel() -> URL? {
+        let panel = keyFilePanel()
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    /// Panel construction is headless-testable; only runModal blocks.
+    static func keyFilePanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        return panel
     }
 
     /// Any change to the material a remote would be created from

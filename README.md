@@ -314,7 +314,7 @@ lines). Three tiers:
 Lines that cannot execute in a headless test process (real SMAppService
 mutations, popover presentation, `NSApp.terminate`, race windows) are
 listed in `scripts/coverage-exclusions.txt` with a written justification
-per entry (target 0, cap 60 lines; the audited set and the audit date are in the file).
+per entry (target 0, cap 50 lines; the audited set and audit notes are in the file).
 
 Unit tests verify our code against scripted boundaries; they do not prove
 real rclone, real NFS/FUSE mounts, or real OAuth providers. That stays
