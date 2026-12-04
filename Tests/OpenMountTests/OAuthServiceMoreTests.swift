@@ -97,7 +97,13 @@ struct OAuthServiceMoreTests {
         let oauth = OAuthService(binaries: fx.fakeBinaries([:]))
 
         async let first = oauth.authorize(provider: .dropbox, rclone: rclone)
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        // Poll until the first sign-in reaches the browser-wait phase:
+        // async-let start timing varies by runner (a fixed sleep asserted
+        // .idle on the CI runner before the child task had begun).
+        let phaseDeadline = Date().addingTimeInterval(10)
+        while oauth.phase != .waitingForBrowser && Date() < phaseDeadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
         #expect(oauth.phase == .waitingForBrowser)
 
         do {

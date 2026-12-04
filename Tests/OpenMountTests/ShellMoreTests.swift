@@ -72,7 +72,11 @@ struct ShellMoreTests {
         process.standardOutput = FileHandle.nullDevice
         try process.run()
         // Let it exit BEFORE attaching: the handler must fire immediately.
-        try await Task.sleep(nanoseconds: 300_000_000)
+        // Poll (a fixed sleep raced the exit on slow runners).
+        let exitDeadline = Date().addingTimeInterval(5)
+        while process.isRunning && Date() < exitDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         #expect(!process.isRunning)
 
         let waiter = ProcessWaiter()
