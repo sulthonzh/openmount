@@ -824,6 +824,12 @@ Commit: `test: hermetic fixtures (temp trees, fake binaries) for service tests`
 | Wave | Scope | Plan file |
 |---|---|---|
 | 1 | MountState, ProviderCatalog, Utilities, MountConfig, ConfigStore to 100% | DONE 2026-12-02: commits 4f9a814, 178234e, bb718fb, 1ebe887, cf511c9 (155 tests, 22.94% overall) |
-| 2 | MountManager, RcloneService, OAuthService, DependencyManager, LoginItemManager, NetworkMonitor to 100% | `2026-12-02-test-coverage-wave2-services.md` |
-| 3 | MenuBarView, AddConnectionView, OnboardingView, SettingsView, Components, MenuBarController | `2026-12-02-test-coverage-wave3-views.md` |
-| 4 | Exclusion audit, threshold to 100, README, docs | `2026-12-02-test-coverage-wave4-enforcement.md` |
+| 2 | MountManager, RcloneService, OAuthService, DependencyManager, LoginItemManager, NetworkMonitor to 100% | DONE 2026-12-02 (waves 2a + 2b; one dead-code defect found and removed) |
+| 3 | MenuBarView, AddConnectionView, OnboardingView, SettingsView, Components, MenuBarController | DONE 2026-12-04 (waves 3a + 3b; constructor-injection refactor) |
+| 4 | Exclusion audit, threshold to 100, README, docs | DONE 2026-12-04: gate at 100.0%, 390 tests, 57 audited exclusion lines |
+
+FINAL STATE 2026-12-04: 390 tests, 30 suites, 4,465/4,465 instrumented lines
+(100.0%), gate threshold 100, suite ~62s. One production defect removed
+(unreachable unmount escalation ladder), two UX gaps fixed (brewNotFound
+failed-state surfacing, dead loginItem property), one test-infra defect
+fixed (URLProtocolStub thread safety).
