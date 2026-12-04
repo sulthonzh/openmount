@@ -312,35 +312,59 @@ struct OAuthServiceMoreTests {
         #expect(label == "me@corp.com")
     }
 
-    /// The resolver's ephemeral session has no injection seam, so the
-    /// provider lookups run against the real endpoints. Bogus tokens are
-    /// rejected quickly (4xx) and every failure path returns nil; the
-    /// three lookups run concurrently to bound the wall time.
+    /// Provider lookups fail closed on HTTP errors: all three surfaces
+    /// return nil on non-2xx (stubbed transports, no live network).
+    @Test func providerNetworkLookupsFailClosedOnHTTPErrors() async {
+        let oneDrive = "https://graph.microsoft.com/"
+        let google = "https://www.googleapis.com/"
+        let dropbox = "https://api.dropboxapi.com/"
+        await StubLease.shared.withExclusiveResponse((503, "boom"), for: oneDrive) {
+            let drive = await AccountIdentityResolver.oneDriveDefaultDrive(
+                accessToken: "bogus", session: StubbedSession.make())
+            #expect(drive == nil)
+        }
+        URLProtocolStub.setResponse((401, "denied"), for: google)
+        defer { URLProtocolStub.removeResponse(for: google) }
+        let email = await AccountIdentityResolver.googleEmail(
+            accessToken: "bogus", session: StubbedSession.make())
+        #expect(email == nil)
+
+        URLProtocolStub.setResponse((404, "nope"), for: dropbox)
+        defer { URLProtocolStub.removeResponse(for: dropbox) }
+        let dropboxEmail = await AccountIdentityResolver.dropboxEmail(
+            accessToken: "bogus", session: StubbedSession.make())
+        #expect(dropboxEmail == nil)
+    }
+
+    /// resolve() reaches the provider lookups when no remote identity is
+    /// available: hermetic through the session seam.
     @MainActor
-    @Test func providerNetworkLookupsFailClosedOnBogusTokens() async {
+    @Test func resolveFallsThroughToProviderLookups() async {
         let fx = Fixtures()
         defer { fx.cleanup() }
         let rclone = RcloneService(
             configURL: fx.root.appendingPathComponent("rclone.conf"),
             binaries: fx.fakeBinaries([:])
         )
-        await rclone.updateBinary(fx.fakeRclone())
 
-        async let oneDrive = AccountIdentityResolver.oneDriveDefaultDrive(accessToken: "bogus-om-token")
-        async let google = AccountIdentityResolver.resolve(
-            provider: .googleDrive,
-            remoteName: nil,
-            tokenJSON: #"{"access_token":"bogus-om-token"}"#,
-            rclone: rclone
-        )
-        async let dropbox = AccountIdentityResolver.resolve(
-            provider: .dropbox,
-            remoteName: nil,
-            tokenJSON: #"{"access_token":"bogus-om-token"}"#,
-            rclone: rclone
-        )
-        #expect(await oneDrive == nil)
-        #expect(await google == nil)
-        #expect(await dropbox == nil)
+        let google = "https://www.googleapis.com/"
+        URLProtocolStub.setResponse(
+            (200, #"{"user":{"emailAddress":"who@gmail.example"}}"#), for: google)
+        defer { URLProtocolStub.removeResponse(for: google) }
+        let googleLabel = await AccountIdentityResolver.resolve(
+            provider: .googleDrive, remoteName: nil,
+            tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
+            session: StubbedSession.make())
+        #expect(googleLabel == "who@gmail.example")
+
+        let dropbox = "https://api.dropboxapi.com/"
+        URLProtocolStub.setResponse(
+            (200, #"{"email":"who@dropbox.example"}"#), for: dropbox)
+        defer { URLProtocolStub.removeResponse(for: dropbox) }
+        let dropboxLabel = await AccountIdentityResolver.resolve(
+            provider: .dropbox, remoteName: nil,
+            tokenJSON: #"{"access_token":"tok"}"#, rclone: rclone,
+            session: StubbedSession.make())
+        #expect(dropboxLabel == "who@dropbox.example")
     }
 }

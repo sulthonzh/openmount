@@ -76,6 +76,22 @@ if [ "$total" -eq 0 ]; then
     echo "check-coverage: no DA lines found in $LCOV" >&2
     exit 1
 fi
+
+# Completeness: every OpenMountCore source file must appear in the lcov.
+# Catches the hand-maintained source-list drift class (a new file missed
+# from scripts/test.sh would otherwise silently escape the gate).
+missing=0
+while IFS= read -r src; do
+    rel="${src#Sources/OpenMountCore/}"
+    if ! grep -q "^SF:.*OpenMountCore/$rel\$" "$LCOV"; then
+        echo "MISSING FROM COVERAGE: $rel (check scripts/test.sh CORE_SOURCES)" >&2
+        missing=$((missing+1))
+    fi
+done < <(find Sources/OpenMountCore -name "*.swift" | sort)
+if [ "$missing" -gt 0 ]; then
+    echo "check-coverage: FAIL - $missing source file(s) missing from coverage data" >&2
+    exit 1
+fi
 percent=$(( covered * 10000 / total ))
 echo "Coverage: $covered/$total lines ($(( percent / 100 )).$(( percent % 100 ))%) [threshold $THRESHOLD%]"
 

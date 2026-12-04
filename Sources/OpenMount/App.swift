@@ -71,18 +71,6 @@ final class AppModel {
     }
 }
 
-extension View {
-    /// Injects every service object the views depend on.
-    func openMountEnvironment(_ model: AppModel) -> some View {
-        environmentObject(model.store)
-            .environmentObject(model.mounts)
-            .environmentObject(model.dependencies)
-            .environmentObject(model.rclone)
-            .environmentObject(model.oauth)
-            .environmentObject(model.loginItem)
-    }
-}
-
 @main
 struct OpenMountApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate

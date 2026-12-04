@@ -206,7 +206,13 @@ enum AccountIdentityResolver {
     }()
 
     /// Full resolution chain for the wizard's account step.
-    static func resolve(provider: ProviderKind, remoteName: String?, tokenJSON: String?, rclone: RcloneService) async -> String? {
+    static func resolve(
+        provider: ProviderKind,
+        remoteName: String?,
+        tokenJSON: String?,
+        rclone: RcloneService,
+        session: URLSession = AccountIdentityResolver.session
+    ) async -> String? {
         if let remoteName, let identity = await rclone.configUserInfo(remote: remoteName + ":") {
             return identity.label
         }
@@ -215,9 +221,9 @@ enum AccountIdentityResolver {
             guard let accessToken = parseAccessToken(from: tokenJSON ?? "") else { return nil }
             switch provider {
             case .googleDrive:
-                return await googleEmail(accessToken: accessToken)
+                return await googleEmail(accessToken: accessToken, session: session)
             case .dropbox:
-                return await dropboxEmail(accessToken: accessToken)
+                return await dropboxEmail(accessToken: accessToken, session: session)
             default:
                 return microsoftEmail(fromAccessToken: accessToken)
             }
