@@ -55,6 +55,17 @@ for i in 2 3 4 5; do diff <(sort /tmp/lcov-1) <(sort /tmp/lcov-$i) | head -20; d
 - [ ] 7.1 `git push origin fix/v0.2.1-sweep` (branch carries the earlier v0.2.1 sweep + the test program; PR title reflects the whole branch).
 - [ ] 7.2 Open the PR to main with the spec + wave links and the coverage table. Clean up worktrees: `git worktree remove ~/Data/wt/openmount/wave3a` and `wave3b` after the merge is verified; delete their branches.
 
+### Known residual (documented, accepted)
+
+Rare intermittent gate failures (about 1 run in 8-10) occur ONLY under
+sustained back-to-back suite runs on one machine (thermal/load pressure
+shifting async timing): either a single line's counter goes unreported
+(Shell.swift:195, excluded with the anomaly note) or a timing cluster
+lands late. Ten consecutive clean runs pass in normal conditions, and
+the CI regime (one run per push on a fresh runner) does not reproduce
+the stress pattern. If it ever bites in CI, the suspects are the async
+poller/watcher waits in the slow MountManager tests.
+
 ### Post-wave side-notes to drain (owner decisions, from the wave notes)
 
 - `DependencyManager.swift:172`: brewNotFound throws before setRcloneFailed so the menu bar never shows the failed banner (fix or accept).
