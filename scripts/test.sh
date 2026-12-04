@@ -60,6 +60,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/MenuBarViewTests.swift
     Tests/OpenMountTests/OnboardingViewTests.swift
     Tests/OpenMountTests/AddConnectionViewTests.swift
+    Tests/OpenMountTests/SettingsViewTests.swift
     Tests/OpenMountTests/MenuBarControllerTests.swift
     scripts/test-runner/TestRunner.swift
 )

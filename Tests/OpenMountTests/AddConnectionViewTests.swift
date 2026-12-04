@@ -297,7 +297,8 @@ struct AddConnectionViewTests {
         working: Bool = false,
         cancelled: Bool = false,
         finishing: String? = nil,
-        pickKeyFile: (() -> URL?)? = nil
+        pickKeyFile: (() -> URL?)? = nil,
+        resolverSession: URLSession = AccountIdentityResolver.session
     ) -> AddConnectionView {
         AddConnectionView(
             store: world.store,
@@ -305,6 +306,7 @@ struct AddConnectionViewTests {
             rclone: world.rclone,
             oauth: world.oauth,
             dependencies: world.dependencies,
+            resolverSession: resolverSession,
             state: state,
             oauthRunning: oauthRunning,
             testState: testState,
@@ -575,14 +577,123 @@ struct AddConnectionViewTests {
         signIn?.tap()
 
         // The OAuth handshake itself is the harness-reachable part of the
-        // sign-in flow: authorize captures the token (phase) and creates
-        // nothing on its own. The post-capture completion re-reads the
-        // token through @State, whose in-task write is invisible under
-        // copy-local probe semantics (see coverage-exclusions.txt), so
-        // no remote is created here.
-        await waitFor { fx.rcloneCalls().contains { $0.contains("authorize drive") } }
-        #expect(fx.rcloneCalls().contains { $0.contains("authorize drive") })
+        // The OAuth handshake is the harness-reachable part of the
+        // sign-in flow: wait for the captured phase (the flow's real end
+        // state) rather than the spawn-time log line.
+        await waitFor { world.oauth.phase == .captured }
         #expect(world.oauth.phase == .captured)
+        #expect(fx.rcloneCalls().contains { $0.contains("authorize drive") })
+        #expect(!fx.rcloneCalls().contains { $0.contains("config create") })
+    }
+
+    /// Token blob WITH an access_token: the OneDrive discovery branch
+    /// runs and succeeds through the stubbed Graph transport.
+    private let onedriveBlob = #"{"access_token":"fake-graph-token","token_type":"Bearer"}"#
+
+    @Test func oneDriveSignInDiscoversTheDriveAndStoresItOnTheRemote() async {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let authorizeScript = """
+        #!/bin/bash
+        echo "$@" >> "\(fx.root.path)/rclone-calls.log"
+        case "$*" in
+          *"config create"*|*"config update"*|*"config delete"*)
+            exit 0
+            ;;
+          *"config userinfo"*)
+            echo "email: who@example.com"
+            ;;
+          *authorize*)
+            echo "Paste the following into your remote machine --->"
+            echo '\(onedriveBlob)'
+            echo "<---End paste"
+            exit 0
+            ;;
+          *)
+            exit 0
+            ;;
+        esac
+        """
+        let graphPrefix = "https://graph.microsoft.com/"
+        let world = makeWorld(fx, binaries: fx.fakeBinaries(["rclone": authorizeScript]))
+        await wireRclone(world, fx)
+        // Probe-tapped @State writes are dropped on uninstalled views
+        // (ViewProbe semantics), so the flow's guards must find their
+        // values pre-seeded; the Task's own write lines still execute.
+        // With the token present the account step shows the Sign-in-
+        // again button, which drives the same Task.
+        var seeded = WizardState(step: .account, provider: .oneDrive)
+        seeded.oauthToken = onedriveBlob
+        seeded.oneDriveDrive = OneDriveDrive(id: "b!wizard-drive", driveType: "personal")
+        seeded.createdRemoteName = "onedrive-remote"
+        let view = makeView(fx, world, state: seeded, resolverSession: StubbedSession.make())
+
+        let again = probeButtons(in: view.body).first { $0.labelText == "Sign in again" }
+        #expect(again != nil)
+
+        // The graph endpoint is a FIXED URL shared with the resolver
+        // tests, so the stub registration is exclusive while the flow
+        // runs. The pre-created remote means no config create: the
+        // flow reuses it and proceeds straight to identification.
+    let identified = await StubLease.shared.withExclusiveResponse(            (200, #"{"id":"b!wizard-drive","driveType":"personal"}"#),
+            for: graphPrefix
+        ) { () -> Bool in
+            again?.tap()
+            await MainActor.run {
+                _ = world.oauth.phase
+            }
+            await waitFor { fx.rcloneCalls().contains { $0.contains("userinfo") } }
+            return fx.rcloneCalls().contains { $0.contains("userinfo") }
+        }
+        #expect(identified)
+        // The pre-created remote was reused, not recreated.
+        #expect(!fx.rcloneCalls().contains { $0.contains("config create") })
+    }
+
+    @Test func completedSignInIdentifiesTheAccountThroughTheRemote() async {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let fullFlowScript = """
+        #!/bin/bash
+        echo "$@" >> "\(fx.root.path)/rclone-calls.log"
+        case "$*" in
+          *"config create"*)
+            exit 0
+            ;;
+          *"config userinfo"*)
+            echo "email: who@example.com"
+            ;;
+          *authorize*)
+            echo "Paste the following into your remote machine --->"
+            echo '\(tokenBlob)'
+            echo "<---End paste"
+            exit 0
+            ;;
+          *)
+            exit 0
+            ;;
+        esac
+        """
+        let world = makeWorld(fx, binaries: fx.fakeBinaries(["rclone": fullFlowScript]))
+        await wireRclone(world, fx)
+        // Pre-seeded token AND remote: the flow's guards find them (probe
+        // @State writes drop on uninstalled views) and the account step
+        // offers Sign in again, driving the same Task.
+        var seeded = WizardState(step: .account, provider: .googleDrive)
+        seeded.oauthToken = tokenBlob
+        seeded.createdRemoteName = "gdrive-remote"
+        let view = makeView(fx, world, state: seeded)
+
+        let again = probeButtons(in: view.body).first { $0.labelText == "Sign in again" }
+        #expect(again != nil)
+        again?.tap()
+
+        // The full chain: fresh token captured -> pre-created remote
+        // reused -> identity resolved through config userinfo.
+        await waitFor { world.oauth.phase == .captured }
+        await waitFor { fx.rcloneCalls().contains { $0.contains("userinfo") } }
+        #expect(fx.rcloneCalls().contains { $0.contains("authorize drive") })
+        #expect(fx.rcloneCalls().contains { $0.contains("userinfo") })
         #expect(!fx.rcloneCalls().contains { $0.contains("config create") })
     }
 

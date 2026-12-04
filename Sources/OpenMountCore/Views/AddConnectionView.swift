@@ -175,6 +175,9 @@ struct AddConnectionView: View {
     @ObservedObject var mounts: MountManager
     @ObservedObject var rclone: RcloneService
     @ObservedObject var oauth: OAuthService
+    /// Session for the OneDrive drive discovery (tests inject a stubbed
+    /// transport; production keeps the token-private ephemeral default).
+    let resolverSession: URLSession
     @ObservedObject var dependencies: DependencyManager
     @Environment(\.dismiss) private var dismiss
 
@@ -210,6 +213,7 @@ struct AddConnectionView: View {
         rclone: RcloneService,
         oauth: OAuthService,
         dependencies: DependencyManager,
+        resolverSession: URLSession = AccountIdentityResolver.session,
         state: WizardState = WizardState(),
         oauthRunning: Bool = false,
         testState: TestState = .notRun,
@@ -225,6 +229,7 @@ struct AddConnectionView: View {
         self.rclone = rclone
         self.oauth = oauth
         self.dependencies = dependencies
+        self.resolverSession = resolverSession
         _state = State(initialValue: state)
         _oauthRunning = State(initialValue: oauthRunning)
         _testState = State(initialValue: testState)
@@ -669,7 +674,7 @@ struct AddConnectionView: View {
                 if signingInProvider == .oneDrive {
                     finishing = "Looking up your OneDrive drive ..."
                     guard let accessToken = AccountIdentityResolver.parseAccessToken(from: token),
-                          let drive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken) else {
+                          let drive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken, session: resolverSession) else {
                         state.oauthToken = nil
                         throw WizardError.oneDriveDiscovery
                     }
