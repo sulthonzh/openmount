@@ -102,3 +102,34 @@ enum StubbedSession {
         return URLSession(configuration: config)
     }
 }
+
+/// Exclusive lease over a stub whose URL prefix is FIXED (not
+/// test-unique): parallel tests that must stub the same real endpoint
+/// (graph.microsoft.com and friends) serialize through this actor so
+/// registrations never overlap or erase each other mid-flight.
+actor StubLease {
+    /// The single lease per process: every fixed-URL stub user must go
+    /// through THIS instance or the exclusion is meaningless.
+    static let shared = StubLease()
+
+    private var held = false
+
+    /// Runs `body` while the response is exclusively registered for
+    /// `urlPrefix`. Waits for any current holder first. Returns whatever
+    /// `body` returns.
+    func withExclusiveResponse<T>(
+        _ response: (status: Int, body: String),
+        for urlPrefix: String,
+        _ body: @Sendable () async -> T
+    ) async -> T {
+        while held {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        held = true
+        defer { held = false }
+        URLProtocolStub.setResponse(response, for: urlPrefix)
+        let result = await body()
+        URLProtocolStub.removeResponse(for: urlPrefix)
+        return result
+    }
+}

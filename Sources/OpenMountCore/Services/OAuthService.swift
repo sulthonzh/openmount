@@ -197,8 +197,8 @@ enum AccountIdentityResolver {
     /// Ephemeral session: no on-disk cache, no persistent storage - the
     /// bearer token (request header) and the response (the email) must
     /// never be written anywhere; rclone.conf stays their only home.
-    /// Internal (not private) so reauthorize can default to it while
-    /// tests inject a stubbed session.
+    /// Internal (not private) so callers can default to it while tests
+    /// inject a stubbed session.
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = requestTimeout

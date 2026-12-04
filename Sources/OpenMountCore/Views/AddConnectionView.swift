@@ -171,12 +171,21 @@ enum TestState: Equatable {
 /// mount options -> optional rclone crypt overlay -> test and save. No
 /// terminal required.
 struct AddConnectionView: View {
-    @EnvironmentObject var store: ConfigStore
-    @EnvironmentObject var mounts: MountManager
-    @EnvironmentObject var rclone: RcloneService
-    @EnvironmentObject var oauth: OAuthService
-    @EnvironmentObject var dependencies: DependencyManager
+    @ObservedObject var store: ConfigStore
+    @ObservedObject var mounts: MountManager
+    @ObservedObject var rclone: RcloneService
+    @ObservedObject var oauth: OAuthService
+    /// Session for the OneDrive drive discovery (tests inject a stubbed
+    /// transport; production keeps the token-private ephemeral default).
+    let resolverSession: URLSession
+    @ObservedObject var dependencies: DependencyManager
     @Environment(\.dismiss) private var dismiss
+
+    /// Test seam for the private-key file picker: NSOpenPanel.runModal
+    /// blocks a headless probe process forever, so tests inject a closure
+    /// returning a fixture URL instead (same doctrine as SystemBinaries).
+    /// Production callers get the real panel via the init default.
+    var pickKeyFile: () -> URL?
 
     @State private var state = WizardState()
     @State private var oauthRunning = false
@@ -191,6 +200,46 @@ struct AddConnectionView: View {
     /// The sign-in completion phase shown on the account step (D4: the
     /// post-browser work is silent otherwise).
     @State private var finishing: String?
+
+    /// The state parameters exist for the probe harness (same approach
+    /// as OnboardingView): @State storage is copy-local for view values
+    /// rendered outside a SwiftUI hierarchy, so tests construct the view
+    /// at each interesting state and assert its content instead of
+    /// tapping into one. The defaults reproduce the previous initial
+    /// values exactly.
+    init(
+        store: ConfigStore,
+        mounts: MountManager,
+        rclone: RcloneService,
+        oauth: OAuthService,
+        dependencies: DependencyManager,
+        resolverSession: URLSession = AccountIdentityResolver.session,
+        state: WizardState = WizardState(),
+        oauthRunning: Bool = false,
+        testState: TestState = .notRun,
+        errorMessage: String? = nil,
+        saved: Bool = false,
+        working: Bool = false,
+        cancelled: Bool = false,
+        finishing: String? = nil,
+        pickKeyFile: (() -> URL?)? = nil
+    ) {
+        self.store = store
+        self.mounts = mounts
+        self.rclone = rclone
+        self.oauth = oauth
+        self.dependencies = dependencies
+        self.resolverSession = resolverSession
+        _state = State(initialValue: state)
+        _oauthRunning = State(initialValue: oauthRunning)
+        _testState = State(initialValue: testState)
+        _errorMessage = State(initialValue: errorMessage)
+        _saved = State(initialValue: saved)
+        _working = State(initialValue: working)
+        _cancelled = State(initialValue: cancelled)
+        _finishing = State(initialValue: finishing)
+        self.pickKeyFile = pickKeyFile ?? Self.runKeyFilePanel
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -413,9 +462,9 @@ struct AddConnectionView: View {
                 footnote: "Pick a saved sign-in to add another drive without authorizing again, or add a new one."
             ) {
                 Picker("", selection: reuseSelection) {
-                    Text(newAccountTitle).tag("")
+                    PickerOption(title: newAccountTitle, value: "")
                     ForEach(accounts) { account in
-                        Text(accountPickerTitle(account)).tag(account.remoteName)
+                        PickerOption(title: accountPickerTitle(account), value: account.remoteName)
                     }
                 }
                 .pickerStyle(.menu)
@@ -520,8 +569,8 @@ struct AddConnectionView: View {
                             }
                         }
                     )) {
-                        Text("AWS S3").tag(true)
-                        Text("S3-compatible (Wasabi, MinIO, ...)").tag(false)
+                        PickerOption(title: "AWS S3", value: true)
+                        PickerOption(title: "S3-compatible (Wasabi, MinIO, ...)", value: false)
                     }
                     .pickerStyle(.menu)
                     .frame(width: 280)
@@ -530,8 +579,8 @@ struct AddConnectionView: View {
             }
 
             ForEach(state.provider.fields) { field in
-                LabeledRow(field.title) {
-                    credentialField(field)
+                CredentialFieldRow(field: field, value: binding(field.key)) {
+                    chooseKeyFile(for: field)
                 }
             }
 
@@ -544,31 +593,6 @@ struct AddConnectionView: View {
                 Text("Tip: if you use ssh-agent, password and key file can stay empty.")
                     .font(.caption)
                     .foregroundColor(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func credentialField(_ field: ProviderField) -> some View {
-        switch field.kind {
-        case .text:
-            TextField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-        case .secret:
-            SecureField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-        case .number:
-            TextField(field.placeholder, text: binding(field.key))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 100)
-        case .path:
-            HStack {
-                TextField(field.placeholder, text: binding(field.key))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 220)
-                Button("Browse") { chooseKeyFile(for: field) }
             }
         }
     }
@@ -588,15 +612,22 @@ struct AddConnectionView: View {
     }
 
     private func chooseKeyFile(for field: ProviderField) {
+        if let url = pickKeyFile() {
+            state.credentials[field.key] = url.path
+            invalidateInputs()
+        }
+    }
+
+    /// The real file picker, isolated from the flow above so tests can
+    /// stub it out (runModal cannot run in a headless probe process).
+    static func runKeyFilePanel() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        if panel.runModal() == .OK, let url = panel.url {
-            state.credentials[field.key] = url.path
-            invalidateInputs()
-        }
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
     }
 
     /// Any change to the material a remote would be created from
@@ -643,7 +674,7 @@ struct AddConnectionView: View {
                 if signingInProvider == .oneDrive {
                     finishing = "Looking up your OneDrive drive ..."
                     guard let accessToken = AccountIdentityResolver.parseAccessToken(from: token),
-                          let drive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken) else {
+                          let drive = await AccountIdentityResolver.oneDriveDefaultDrive(accessToken: accessToken, session: resolverSession) else {
                         state.oauthToken = nil
                         throw WizardError.oneDriveDiscovery
                     }
@@ -715,7 +746,7 @@ struct AddConnectionView: View {
                 LabeledRow("Mount engine", footnote: state.backend.explanation) {
                     Picker("", selection: $state.backend) {
                         ForEach(MountBackend.allCases) { backend in
-                            Text(backend.displayName).tag(backend)
+                            PickerOption(title: backend.displayName, value: backend)
                         }
                     }
                     .pickerStyle(.menu)
@@ -729,7 +760,7 @@ struct AddConnectionView: View {
                 LabeledRow("Streaming preset (VFS cache)", footnote: selectedModeExplanation) {
                     Picker("", selection: $state.vfs.cacheMode) {
                         ForEach(VFSMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+                            PickerOption(title: mode.displayName, value: mode)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -797,7 +828,7 @@ struct AddConnectionView: View {
                             LabeledRow("File name handling", footnote: "How file names appear in the cloud.") {
                                 Picker("", selection: $state.cryptFilenameEncryption) {
                                     ForEach(FilenameEncryption.allCases) { mode in
-                                        Text(mode.displayName).tag(mode)
+                                        PickerOption(title: mode.displayName, value: mode)
                                     }
                                 }
                                 .pickerStyle(.menu)
@@ -1145,6 +1176,56 @@ struct AddConnectionView: View {
         let message = error.localizedDescription
         // rclone failures echo the command; strip the config path noise.
         return message.replacingOccurrences(of: rclone.configURL.path, with: "rclone.conf")
+    }
+}
+
+// MARK: - Probe-named wizard rows
+
+/// One labeled credential form row. Named as its own struct so the probe
+/// harness can invoke the form's ForEach content closure with an exact
+/// type (mirror descent does not call content closures; see ViewProbe).
+struct CredentialFieldRow: View {
+    let field: ProviderField
+    let value: Binding<String>
+    let chooseKeyFile: () -> Void
+
+    var body: some View {
+        LabeledRow(field.title) {
+            switch field.kind {
+            case .text:
+                TextField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 300)
+            case .secret:
+                SecureField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 300)
+            case .number:
+                TextField(field.placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 100)
+            case .path:
+                HStack {
+                    TextField(field.placeholder, text: value)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                    Button("Browse") { chooseKeyFile() }
+                }
+            }
+        }
+    }
+}
+
+/// Tagged menu option for the wizard's pickers. Named as its own struct
+/// for the same probe reason as CredentialFieldRow: inline
+/// Text(...).tag(...) rows materialize as private SwiftUI wrapper types
+/// no test module can spell.
+struct PickerOption<Kind: Hashable>: View {
+    let title: String
+    let value: Kind
+
+    var body: some View {
+        Text(title).tag(value)
     }
 }
 

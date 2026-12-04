@@ -16,14 +16,16 @@ struct OAuthResolverTests {
         #expect(await AccountIdentityResolver.resolve(provider: .sftp, remoteName: nil, tokenJSON: #"{"access_token":"x"}"#, rclone: rclone) == nil)
     }
 
+    @MainActor
     @Test func oneDriveDefaultDriveParsesASuccessfulResponse() async {
-        let prefix = "https://graph.microsoft.com/"
-        URLProtocolStub.setResponse((200, #"{"id":"b!abc","driveType":"personal","name":"OneDrive"}"#), for: prefix)
-        defer { URLProtocolStub.removeResponse(for: prefix) }
-
-        let drive = await AccountIdentityResolver.oneDriveDefaultDrive(
-            accessToken: "t", session: StubbedSession.make())
-        #expect(drive == OneDriveDrive(id: "b!abc", driveType: "personal"))
+        await StubLease.shared.withExclusiveResponse(
+            (200, #"{"id":"b!abc","driveType":"personal","name":"OneDrive"}"#),
+            for: "https://graph.microsoft.com/"
+        ) {
+            let drive = await AccountIdentityResolver.oneDriveDefaultDrive(
+                accessToken: "t", session: StubbedSession.make())
+            #expect(drive == OneDriveDrive(id: "b!abc", driveType: "personal"))
+        }
     }
 
     @Test func googleEmailParsesASuccessfulResponse() async {
