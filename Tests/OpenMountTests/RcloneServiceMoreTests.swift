@@ -233,6 +233,10 @@ struct RcloneServiceMoreTests {
 
         await makeClient(port: 4247)!.refresh()
         await makeClient(port: 4248)!.quit()
+        // Both endpoints were actually hit (the failures are swallowed,
+        // not skipped).
+        #expect(URLProtocolStub.requestedURLs.contains { $0.hasPrefix(refreshPrefix) })
+        #expect(URLProtocolStub.requestedURLs.contains { $0.hasPrefix(quitPrefix) })
     }
 
     // MARK: - Binary resolution

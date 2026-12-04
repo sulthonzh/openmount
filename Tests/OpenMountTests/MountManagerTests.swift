@@ -1176,7 +1176,9 @@ struct MountManagerTests {
         let (manager, _, _) = makeHarness(fx)
         let drive = makeDrive(fx, name: "Never Created")
         // NSWorkspace.open returns false for a nonexistent path and opens
-        // nothing; the call must simply not crash.
+        // nothing; the call must simply not crash and change nothing.
         manager.openInFinder(drive)
+        #expect(manager.phase(for: drive.id) == .unmounted)
+        #expect(manager.runtime(for: drive.id).pid == nil)
     }
 }

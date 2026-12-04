@@ -91,6 +91,7 @@ final class ConfigStoreMoreTests {
 
     @Test func upsertReplacesByIdAndAppendsNewDrives() {
         let directory = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = ConfigStore(directory: directory)
 
         var drive = makeDrive(name: "Original", remoteName: "r1")
@@ -111,6 +112,7 @@ final class ConfigStoreMoreTests {
 
     @Test func driveByIdFindsAndMisses() {
         let directory = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = ConfigStore(directory: directory)
         let drive = makeDrive()
         store.upsert(drive)

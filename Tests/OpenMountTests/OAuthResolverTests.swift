@@ -15,7 +15,9 @@ struct OAuthResolverTests {
     @Test func resolveReturnsNilForCredentialProviders() async {
         // s3/sftp never carry an OAuth identity; no rclone interaction
         // happens because remoteName is nil.
-        let rclone = RcloneService(configURL: Fixtures().root.appendingPathComponent("rclone.conf"))
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let rclone = RcloneService(configURL: fx.root.appendingPathComponent("rclone.conf"))
         #expect(await AccountIdentityResolver.resolve(provider: .s3, remoteName: nil, tokenJSON: nil, rclone: rclone) == nil)
         #expect(await AccountIdentityResolver.resolve(provider: .sftp, remoteName: nil, tokenJSON: #"{"access_token":"x"}"#, rclone: rclone) == nil)
     }

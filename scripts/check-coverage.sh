@@ -28,7 +28,7 @@ fi
 
 is_excluded() {
     local file="$1" lineno="$2"
-    for i in "${!EX_PATHS[@]}"; do
+    for i in ${EX_PATHS[@]+"${!EX_PATHS[@]}"}; do
         if [ "${EX_PATHS[$i]}" == "$file" ]; then
             start="$(echo "${EX_RANGES[$i]}" | cut -d- -f1)"
             end="$(echo "${EX_RANGES[$i]}" | cut -d- -f2)"

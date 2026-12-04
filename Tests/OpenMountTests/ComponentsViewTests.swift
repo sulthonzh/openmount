@@ -140,8 +140,14 @@ struct ComponentsViewTests {
 
         let buttons = ViewProbe.buttons(in: body)
         let copy = buttons.first { $0.labelText == "Copy" }
+        // Save and restore the user's clipboard around the copy test.
+        let savedClipboard = NSPasteboard.general.string(forType: .string)
         copy?.tap()
         #expect(NSPasteboard.general.string(forType: .string) == "ERROR : one\nERROR : two")
+        if let savedClipboard {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(savedClipboard, forType: .string)
+        }
 
         // Retry with a binary-less rclone: the mount fails fast into the
         // runtime state instead of spawning anything.

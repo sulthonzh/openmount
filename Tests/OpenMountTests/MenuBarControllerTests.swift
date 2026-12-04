@@ -144,10 +144,15 @@ struct MenuBarControllerTests {
         // is safe but inert without a window server surface.
         controller.statusButton?.performClick(nil)
         drainMainRunLoop()
+        // The click survived headless and the controller stays live with
+        // its status button still configured.
+        #expect(controller.statusButton != nil)
+        #expect(controller.statusButton?.image != nil)
 
         // menuDidClose resets the transient right-click menu.
         controller.menuDidClose(NSMenu())
         drainMainRunLoop()
+        #expect(controller.statusButton != nil)
     }
 
     @Test func showAboutPanelIsSafeToInvokeHeadless() {
