@@ -643,7 +643,8 @@ struct AddConnectionViewTests {
         // tests, so the stub registration is exclusive while the flow
         // runs. The pre-created remote means no config create: the
         // flow reuses it and proceeds straight to identification.
-    let identified = await StubLease.shared.withExclusiveResponse(            (200, #"{"id":"b!wizard-drive","driveType":"personal"}"#),
+        let identified = await StubLease.shared.withExclusiveResponse(
+            (200, #"{"id":"b!wizard-drive","driveType":"personal"}"#),
             for: graphPrefix
         ) { () -> Bool in
             again?.tap()

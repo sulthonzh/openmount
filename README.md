@@ -314,7 +314,7 @@ lines). Three tiers:
 Lines that cannot execute in a headless test process (real SMAppService
 mutations, popover presentation, `NSApp.terminate`, race windows) are
 listed in `scripts/coverage-exclusions.txt` with a written justification
-per entry (target 0, cap 50 lines; the audited set and audit notes are in the file).
+per entry (target 0, cap 55 range-lines - ranges may absorb covered guard lines for cross-toolchain attribution; the audited set and audit notes are in the file).
 
 Unit tests verify our code against scripted boundaries; they do not prove
 real rclone, real NFS/FUSE mounts, or real OAuth providers. That stays
@@ -331,6 +331,8 @@ Package.swift            SwiftPM manifest (Xcode / working SwiftPM)
 Makefile                 build, test, app bundle, install
 scripts/build.sh         direct swiftc build (SwiftPM-free fallback)
 scripts/test.sh          Swift Testing runner + coverage gate
+scripts/check-coverage.sh  ratcheting gate (threshold + exclusions)
+scripts/uncovered.sh      per-file uncovered-line listing
 scripts/test-runner/     standalone Swift Testing entry point for the above
 scripts/e2e.sh           end-to-end + mechanism checks
 scripts/e2e/             end-to-end harness source
