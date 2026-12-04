@@ -52,8 +52,8 @@ for i in 2 3 4 5; do diff <(sort /tmp/lcov-1) <(sort /tmp/lcov-$i) | head -20; d
 
 ### Task 7: Push + PR
 
-- [ ] 7.1 `git push origin fix/v0.2.1-sweep` (branch carries the earlier v0.2.1 sweep + the test program; PR title reflects the whole branch).
-- [ ] 7.2 Open the PR to main with the spec + wave links and the coverage table. Clean up worktrees: `git worktree remove ~/Data/wt/openmount/wave3a` and `wave3b` after the merge is verified; delete their branches.
+- [x] 7.1 `git push origin fix/v0.2.1-sweep` (branch carries the earlier v0.2.1 sweep + the test program; PR title reflects the whole branch).
+- [x] 7.2 Open the PR to main with the spec + wave links and the coverage table. Clean up worktrees: `git worktree remove ~/Data/wt/openmount/wave3a` and `wave3b` after the merge is verified; delete their branches.
 
 ### Known residual (documented, accepted)
 

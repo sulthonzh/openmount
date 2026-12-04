@@ -131,6 +131,8 @@ final class DependencyManager: ObservableObject {
             candidates.append(URL(fileURLWithPath: (preferred as NSString).expandingTildeInPath))
         }
         candidates.append(managedBin.appendingPathComponent("rclone"))
+        // This default mirrors SystemBinaries.live.rcloneSearchPaths; the
+        // value is kept inline so direct call sites (tests) stay simple.
         for path in wellKnownPaths ?? ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"] {
             candidates.append(URL(fileURLWithPath: path))
         }
