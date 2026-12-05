@@ -55,16 +55,21 @@ for i in 2 3 4 5; do diff <(sort /tmp/lcov-1) <(sort /tmp/lcov-$i) | head -20; d
 - [x] 7.1 `git push origin fix/v0.2.1-sweep` (branch carries the earlier v0.2.1 sweep + the test program; PR title reflects the whole branch).
 - [x] 7.2 Open the PR to main with the spec + wave links and the coverage table. Clean up worktrees: `git worktree remove ~/Data/wt/openmount/wave3a` and `wave3b` after the merge is verified; delete their branches.
 
-### Known residual (documented, accepted)
+### Known residual (RE-DIAGNOSED 2026-12-05, superseding the load theory)
 
-Rare intermittent gate failures (about 1 run in 8-10) occur ONLY under
-sustained back-to-back suite runs on one machine (thermal/load pressure
-shifting async timing): either a single line's counter goes unreported
-(Shell.swift:195, excluded with the anomaly note) or a timing cluster
-lands late. Ten consecutive clean runs pass in normal conditions, and
-the CI regime (one run per push on a fresh runner) does not reproduce
-the stress pattern. If it ever bites in CI, the suspects are the async
-poller/watcher waits in the slow MountManager tests.
+The earlier "sustained-load flap" (about 1 run in 8-10 under
+back-to-back batches) was traced to a concrete mechanism: SIGTERM-killed
+background test loops leave wedged swiftc orphans that keep writing to
+the shared build/tests/OpenMountTests path, racing every fresh compile -
+BINARY CORRUPTION masquerading as flakiness (an orphaned swift-driver
+produced 11 consecutive all-fail runs with random test issues until it
+was killed). With no orphans, single runs and clean sequences pass
+consistently, and CI (fresh runner per push) never sees the class
+(3/3 green). The Shell.swift:195 profile anomaly exclusion was retired
+by the exclusion challenge (a 30x stress test covers it deterministically).
+Local discipline: never SIGTERM a test loop mid-compile; if a loop is
+killed, check for stale swiftc processes before trusting subsequent
+runs (pgrep swift-driver).
 
 ### Post-wave side-notes to drain (owner decisions, from the wave notes)
 
