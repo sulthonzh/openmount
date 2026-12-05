@@ -580,7 +580,6 @@ struct AddConnectionViewTests {
         let signIn = probeButtons(in: view.body).first { $0.labelText?.contains("Sign in with Google Drive") == true }
         signIn?.tap()
 
-        // The OAuth handshake itself is the harness-reachable part of the
         // The OAuth handshake is the harness-reachable part of the
         // sign-in flow: wait for the captured phase (the flow's real end
         // state) rather than the spawn-time log line.
