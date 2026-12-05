@@ -101,7 +101,10 @@ swiftc \
 # Watchdog: a wedged test (headless AppKit menu tracking once froze the
 # main actor) becomes a hard failure instead of an infinite CI hang.
 WATCHDOG_TIMEOUT="${OM_TEST_TIMEOUT:-300}"
-WATCHDOG_FLAG="$(mktemp)"
+# Path only: the file must NOT exist until the watchdog fires (mktemp
+# would pre-create it and the existence check would always pass).
+WATCHDOG_FLAG="$OUT/watchdog.fired"
+rm -f "$WATCHDOG_FLAG"
 LLVM_PROFILE_FILE="$OUT/coverage-%p.profraw" "$OUT/OpenMountTests" &
 TEST_PID=$!
 ( sleep "$WATCHDOG_TIMEOUT" && touch "$WATCHDOG_FLAG" && kill -TERM "$TEST_PID" 2>/dev/null ) &
@@ -109,7 +112,9 @@ WATCHDOG_PID=$!
 wait "$TEST_PID"
 TEST_EXIT=$?
 kill "$WATCHDOG_PID" 2>/dev/null
-wait "$WATCHDOG_PID" 2>/dev/null
+# The reaped watchdog returns 143 (SIGTERM'd); under set -e that must
+# not kill the script after the tests already passed.
+wait "$WATCHDOG_PID" 2>/dev/null || true
 if [ -e "$WATCHDOG_FLAG" ]; then
     echo "test.sh: FAIL - the test binary was killed by the ${WATCHDOG_TIMEOUT}s watchdog (wedged test)" >&2
     rm -f "$WATCHDOG_FLAG"
