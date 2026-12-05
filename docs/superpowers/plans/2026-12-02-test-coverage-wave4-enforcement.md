@@ -63,7 +63,12 @@ background test loops leave wedged swiftc orphans that keep writing to
 the shared build/tests/OpenMountTests path, racing every fresh compile -
 BINARY CORRUPTION masquerading as flakiness (an orphaned swift-driver
 produced 11 consecutive all-fail runs with random test issues until it
-was killed). With no orphans, single runs and clean sequences pass
+was killed). A second, self-inflicted cause stacked on top: the test
+watchdog introduced in 13673b0 had two bugs (mktemp pre-created the
+flag file, making the timeout check always true; and the reaped
+watchdog's 143 status killed the script under set -e after the tests
+had passed) - both fixed in e1b443a. Lesson: verify harness changes
+with explicit exit-code checks, not output greps through pipes. With no orphans, single runs and clean sequences pass
 consistently, and CI (fresh runner per push) never sees the class
 (3/3 green). The Shell.swift:195 profile anomaly exclusion was retired
 by the exclusion challenge (a 30x stress test covers it deterministically).
