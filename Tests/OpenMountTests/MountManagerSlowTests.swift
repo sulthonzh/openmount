@@ -210,6 +210,53 @@ struct MountManagerSlowTests {
 
 
 
+    // MARK: - Mid-unmount phase (mutation-hole closure)
+
+    /// The .unmounting phase is observable while the volume teardown
+    /// is in flight (a mutation audit showed nothing asserted it; the
+    /// gate caught the deletion only by line coverage).
+    @MainActor
+    @Test func unmountSpendsObservableTimeInTheUnmountingPhase() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx, name: "Slow Unmount")
+        let path = drive.mountPath
+        // Slow diskutil: the unmount window stays open long enough
+        // to sample the phase.
+        let slowDiskutil = """
+        #!/bin/bash
+        echo "diskutil $@" >> "\"\(fx.root.path)\"/diskutil-calls.log"
+        sleep 1
+        rm -f "\"\(fx.root.path)\""/mounted-*
+        touch "\"\(fx.root.path)\""/unmounted-flag
+        echo "Unmounted \(path)"
+        
+        """
+        let (manager, rclone, store) = makeHarness(
+            fx, mountMode: "cooperative", mountPath: path,
+            extraScripts: ["diskutil": slowDiskutil]
+        )
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+
+        await manager.mount(drive)
+        #expect(manager.phase(for: drive.id) == .mounted)
+
+        // Poll the phase while the unmount task runs: .unmounting
+        // must be observed before the final .unmounted.
+        let unmountTask = Task { await manager.unmount(drive) }
+        var sawUnmounting = false
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if manager.phase(for: drive.id) == .unmounting { sawUnmounting = true }
+            if manager.phase(for: drive.id) == .unmounted { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        await unmountTask.value
+        #expect(sawUnmounting)
+        #expect(manager.phase(for: drive.id) == .unmounted)
+    }
+
     // MARK: - Adopted-pid escalation ladder (real test-owned processes)
 
 

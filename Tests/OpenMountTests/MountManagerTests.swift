@@ -1165,8 +1165,12 @@ struct MountManagerTests {
         let message = failedMessage(manager.phase(for: drive.id))
         #expect(message?.contains("rclone exited unexpectedly (code 3)") == true)
         #expect(message?.contains("was unmounted") == true)
-        // The watcher force-cleaned the stale table entry.
-        #expect(!FileManager.default.fileExists(atPath: fx.root.appendingPathComponent("mounted-Self Dying").path))
+        // The watcher force-cleaned the stale table entry; poll for it
+        // (the cleanup lands shortly after the failed-phase flip).
+        let cleaned = await waitFor(5) {
+            !FileManager.default.fileExists(atPath: fx.root.appendingPathComponent("mounted-Self Dying").path)
+        }
+        #expect(cleaned)
     }
 
     @MainActor

@@ -98,7 +98,27 @@ swiftc \
 
 # Core + tests compile into ONE module, so internal (non-public) APIs are
 # directly testable - no @testable import required.
-LLVM_PROFILE_FILE="$OUT/coverage-%p.profraw" "$OUT/OpenMountTests"
+# Watchdog: a wedged test (headless AppKit menu tracking once froze the
+# main actor) becomes a hard failure instead of an infinite CI hang.
+WATCHDOG_TIMEOUT="${OM_TEST_TIMEOUT:-300}"
+WATCHDOG_FLAG="$(mktemp)"
+LLVM_PROFILE_FILE="$OUT/coverage-%p.profraw" "$OUT/OpenMountTests" &
+TEST_PID=$!
+( sleep "$WATCHDOG_TIMEOUT" && touch "$WATCHDOG_FLAG" && kill -TERM "$TEST_PID" 2>/dev/null ) &
+WATCHDOG_PID=$!
+wait "$TEST_PID"
+TEST_EXIT=$?
+kill "$WATCHDOG_PID" 2>/dev/null
+wait "$WATCHDOG_PID" 2>/dev/null
+if [ -e "$WATCHDOG_FLAG" ]; then
+    echo "test.sh: FAIL - the test binary was killed by the ${WATCHDOG_TIMEOUT}s watchdog (wedged test)" >&2
+    rm -f "$WATCHDOG_FLAG"
+    exit 1
+fi
+rm -f "$WATCHDOG_FLAG"
+if [ "$TEST_EXIT" -ne 0 ]; then
+    exit "$TEST_EXIT"
+fi
 
 # Coverage: merge profile data, export lcov, run the ratcheting gate.
 xcrun llvm-profdata merge -sparse "$OUT"/coverage-*.profraw -o "$OUT/coverage.profdata"
