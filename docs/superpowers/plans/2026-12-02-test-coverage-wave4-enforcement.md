@@ -57,14 +57,19 @@ for i in 2 3 4 5; do diff <(sort /tmp/lcov-1) <(sort /tmp/lcov-$i) | head -20; d
 
 ### Known residual (RE-DIAGNOSED 2026-12-05, superseding the load theory)
 
-Current honest state (2026-12-06, after the poller fix): single-run
-failure rate ~1/10, all observed instances the MountManager.swift:178-179
-rollback-terminate lines going uncovered when a fake rclone bash process
-dies early with an empty log (spawn/execution sensitivity under load;
-the stats-poller timing class is FIXED - first tick now immediate).
-Forensic hook: OM_SPAWN_TRACE=/path env makes every fake rclone
-invocation append a timestamped line; use it to catch the early death
-when it next reproduces.
+ROOT CAUSE FOUND (2026-12-06, amplified reproduction + spawn trace):
+the residual flap is a load-sensitive fake-subprocess spawn failure in
+the exit watcher's best-effort cleanup chain. The trace proved the fake
+rclone spawns every run; the failure lands in the chained probes after
+it (mount table, then diskutil): under amplified CPU load (8 burners)
+one of those spawns fails, the watcher's try? swallows it exactly as
+production intends (best-effort stale cleanup), and the marker file
+survives for the test's strict assertion. Observed 2/14 under 8-core
+artificial load; ~1/10 unamplified; zero in CI (fresh runner per push,
+no concurrent load - the regime that actually gates the PR).
+Production behavior is correct-by-design (conservative cleanup); the
+strict assertion under artificial load is the accepted residual. The
+OM_SPAWN_TRACE hook stays for any future forensics.
 
 The earlier "sustained-load flap" (about 1 run in 8-10 under
 back-to-back batches) was traced to a concrete mechanism: SIGTERM-killed
