@@ -595,8 +595,15 @@ final class MountManager: ObservableObject {
         guard let port = runtime(for: id).rcPort, let creds = rcCredentials[id],
               let client = rcClientFactory(port, creds) else { return }
         statsPollers[id] = Task { [weak self] in
+            // First tick immediately: the cache usage is shown as soon
+            // as the drive mounts, not 20 s later.
+            var first = true
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if first {
+                    first = false
+                } else {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                }
                 guard let self, self.phase(for: id) == .mounted else { return }
                 if let stats = await client.stats() {
                     self.updateRuntime(id) { $0.cacheBytes = stats.diskCache?.bytesUsed }

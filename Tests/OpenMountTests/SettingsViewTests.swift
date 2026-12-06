@@ -844,8 +844,9 @@ struct SettingsViewTests {
         await waitFor { mounts.phase(for: drive.id) == .mounted }
         #expect(mounts.phase(for: drive.id) == .mounted)
 
-        // The poller's first tick is the production 20s interval.
-        await waitFor(25) { mounts.runtime(for: drive.id).cacheBytes != nil }
+        // The poller's first tick is immediate (the 20s interval only
+        // governs refreshes).
+        await waitFor(10) { mounts.runtime(for: drive.id).cacheBytes != nil }
         #expect(mounts.runtime(for: drive.id).cacheBytes == 5_242_880)
 
         let view = CacheSettingsTab(store: store, mounts: mounts, legacyCacheRoot: fx.root)

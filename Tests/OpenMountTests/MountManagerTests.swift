@@ -139,6 +139,7 @@ struct MountManagerTests {
         var script: [String] = [
             "#!/bin/bash",
             #"ROOT="\#(root.path)""#,
+            #"[ -n "${OM_SPAWN_TRACE:-}" ] && echo "$(date +%s.%N) $$ $*" >> "$OM_SPAWN_TRACE""#,
             #"echo "$@" >> "$ROOT/rclone-calls.log""#,
             #"case "$*" in"#,
             #"  *" nfsmount "*|*" mount "*)"#,

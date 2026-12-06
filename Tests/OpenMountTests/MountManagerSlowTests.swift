@@ -373,7 +373,8 @@ struct MountManagerSlowTests {
 
 
         // The poller sleeps 20s before its first tick.
-        let updated = await waitFor(24) { manager.runtime(for: drive.id).cacheBytes == 421 }
+        // The first tick is immediate (20s governs refreshes only).
+        let updated = await waitFor(10) { manager.runtime(for: drive.id).cacheBytes == 421 }
         #expect(updated)
 
 
