@@ -57,6 +57,15 @@ for i in 2 3 4 5; do diff <(sort /tmp/lcov-1) <(sort /tmp/lcov-$i) | head -20; d
 
 ### Known residual (RE-DIAGNOSED 2026-12-05, superseding the load theory)
 
+Current honest state (2026-12-06, after the poller fix): single-run
+failure rate ~1/10, all observed instances the MountManager.swift:178-179
+rollback-terminate lines going uncovered when a fake rclone bash process
+dies early with an empty log (spawn/execution sensitivity under load;
+the stats-poller timing class is FIXED - first tick now immediate).
+Forensic hook: OM_SPAWN_TRACE=/path env makes every fake rclone
+invocation append a timestamped line; use it to catch the early death
+when it next reproduces.
+
 The earlier "sustained-load flap" (about 1 run in 8-10 under
 back-to-back batches) was traced to a concrete mechanism: SIGTERM-killed
 background test loops leave wedged swiftc orphans that keep writing to
