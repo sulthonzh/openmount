@@ -174,7 +174,11 @@ UploadsArePending (RED), V3 stopWaitingButtonFlagsTheDrainAsSkipped (RED).
 ## 8) Risks and rollback
 
 R1 contract false -> G0 blocks (verified true). R2 exclusion drift ->
-grep-authoritative re-derive. R3 quit latency N x ~15-25s worst case ->
+grep-authoritative re-derive. R3 quit latency: realistic drain-dominated
+worst ~27s/drive (4s probe + 10s deadline + ~5s overshoot + diskutil +
+10s exit wait); a dead-backend drive can additionally burn the pre-existing
+diskutil timeout plus the exit ladder, reaching ~90s/drive (sequential
+ejectAll) ->
 accepted, concurrent ejectAll is a follow-up. R4 continuing writes keep queue
 nonzero -> deadline fires, warning carries count. R5 stale flag ->
 clear-at-drain-start (T6). R6 CI timing -> 5-10s waits vs 1s granularity,

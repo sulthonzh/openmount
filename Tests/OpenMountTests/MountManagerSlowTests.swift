@@ -564,15 +564,20 @@ struct MountManagerSlowTests {
         let fx = Fixtures()
         defer { fx.cleanup() }
         let prefix = "http://127.0.0.1:47895"
-        // A dead RC server (non-2xx garbage): the queue cannot be observed,
-        // so the drain fails open and the unmount proceeds immediately.
-        URLProtocolStub.setResponse((500, "boom"), for: prefix + "/vfs/stats")
         defer { URLProtocolStub.removeResponse(for: prefix + "/vfs/stats") }
         let (manager, drive) = await mountDriveWithStubbedStats(
             fx, port: 47895, body: statsBody(uploadsQueued: 0, uploadsInProgress: 0)
         )
         #expect(manager.phase(for: drive.id) == .mounted)
 
+        // The RC server dies between the poller's first tick (which saw the
+        // good body) and the unmount: the drain's entry probe now hits the
+        // 500, cannot observe the queue, and must fail open immediately -
+        // the same R3 path the legacy unmount tests take via a refused
+        // loopback connection. The stub must be flipped AFTER the helper
+        // mounts (the helper registers the good body for this same key,
+        // and setResponse is last-write-wins).
+        URLProtocolStub.setResponse((500, "boom"), for: prefix + "/vfs/stats")
         await manager.unmount(drive)
         #expect(manager.phase(for: drive.id) == .unmounted)
         #expect(manager.runtime(for: drive.id).uploadsPending == nil)
