@@ -424,7 +424,10 @@ struct MountManagerSlowTests {
     }
 
     private func statsRequestCount(_ prefix: String) -> Int {
-        URLProtocolStub.requestedURLs.filter { $0.hasPrefix(prefix) }.count
+        // Exact URL match, not prefix: the unmount flow also posts
+        // core/quit (the graceful-exit flush) to the same RC port, and
+        // the drain-counting assertions below mean "vfs/stats probes".
+        URLProtocolStub.requestedURLs.filter { $0 == prefix + "/vfs/stats" }.count
     }
 
     private func flagExists(_ fx: Fixtures, _ name: String) -> Bool {
