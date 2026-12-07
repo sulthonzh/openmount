@@ -133,6 +133,18 @@ struct VFSStats: Decodable, Equatable {
 
     let diskCache: DiskCache?
     let inUse: Int?
+
+    /// Uploads rclone has not finished sending (writeback queue). Nil when
+    /// this rclone build reports neither field: "unknown", never "zero".
+    var pendingUploads: Int? {
+        guard let diskCache else { return nil }
+        switch (diskCache.uploadsQueued, diskCache.uploadsInProgress) {
+        case (.some(let queued), .some(let active)): return queued + active
+        case (.some(let queued), nil): return queued
+        case (nil, .some(let active)): return active
+        case (nil, nil): return nil
+        }
+    }
 }
 
 /// Account identity reported by `rclone config userinfo` for backends
