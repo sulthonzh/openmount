@@ -14,8 +14,13 @@ name: Release
 #   AC_API_KEY_ISSUER           App Store Connect API key issuer ID
 #   AC_API_KEY_CONTENT          base64 of the .p8 API key file
 # Notarization follows Apple's CI guidance (key-based auth, no stored
-# passwords). The published zip always contains the STAPLED app so
-# Gatekeeper verifies it offline.
+# passwords). While the signing secrets are not configured, tag releases
+# publish UNSIGNED (ad-hoc) builds titled accordingly: the tap's cask
+# clears the quarantine attribute with an install-time disclosure, and
+# the release notes document the manual-download workaround. Once the
+# five secrets exist, releases sign, notarize, and staple automatically;
+# the published zip then contains the STAPLED app so Gatekeeper verifies
+# it offline.
 
 on:
   push:
@@ -54,8 +59,8 @@ jobs:
           echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
           echo "OpenMount $VERSION (dry run: $DRY)"
 
-      - name: Refuse a tag release without the signing secrets
-        if: steps.version.outputs.dry_run == 'false'
+      - name: Resolve the signing mode
+        id: signing
         env:
           HAS_P12: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
           HAS_P12_PWD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
@@ -63,12 +68,24 @@ jobs:
           HAS_ISSUER: ${{ secrets.AC_API_KEY_ISSUER != '' }}
           HAS_KEY: ${{ secrets.AC_API_KEY_CONTENT != '' }}
         run: |
+          COMPLETE=true
           for name in HAS_P12 HAS_P12_PWD HAS_KEY_ID HAS_ISSUER HAS_KEY; do
-            if [[ "${!name}" != "true" ]]; then
-              echo "::error::This is a real (non-dry-run) release but the signing secrets are incomplete ($name is unset). Configure MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD, AC_API_KEY_ID, AC_API_KEY_ISSUER, AC_API_KEY_CONTENT in the repository secrets, then re-run." >&2
-              exit 1
-            fi
+            [[ "${!name}" == "true" ]] || COMPLETE=false
           done
+          if [[ "$COMPLETE" == "true" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Signing mode: Developer ID + notarization."
+          else
+            # Unsigned releases are allowed while the Apple Developer
+            # Program enrollment is pending. The tap's cask clears the
+            # quarantine attribute with an install-time disclosure (so
+            # brew users launch with no Gatekeeper prompt), and the
+            # release notes document the manual-download workaround.
+            # The moment the five secrets are configured, every later
+            # release signs and notarizes automatically.
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets incomplete - publishing an UNSIGNED (ad-hoc) release titled accordingly. Configure MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD, AC_API_KEY_ID, AC_API_KEY_ISSUER, AC_API_KEY_CONTENT to switch to Developer ID + notarization automatically."
+          fi
 
       - name: Stamp the bundle version
         env:
@@ -90,7 +107,7 @@ jobs:
         run: make app
 
       - name: Import the Developer ID certificate
-        if: steps.version.outputs.dry_run == 'false'
+        if: steps.version.outputs.dry_run == 'false' && steps.signing.outputs.signed == 'true'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -111,7 +128,7 @@ jobs:
           echo "KEYCHAIN_FILE=$KEYCHAIN_FILE" >> "$GITHUB_ENV"
 
       - name: Sign with the Developer ID and the hardened runtime
-        if: steps.version.outputs.dry_run == 'false'
+        if: steps.version.outputs.dry_run == 'false' && steps.signing.outputs.signed == 'true'
         run: |
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_FILE" \
             | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
@@ -128,7 +145,7 @@ jobs:
           spctl -a -t exec --verbose=2 OpenMount.app
 
       - name: Notarize and staple
-        if: steps.version.outputs.dry_run == 'false'
+        if: steps.version.outputs.dry_run == 'false' && steps.signing.outputs.signed == 'true'
         timeout-minutes: 30
         env:
           AC_API_KEY_ID: ${{ secrets.AC_API_KEY_ID }}
@@ -168,7 +185,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           NOTES="docs/releases/v$VERSION.md"
-          ARGS=(create "$TAG" "$ZIP" "$ZIP.sha256" --title "OpenMount v$VERSION")
+          TITLE="OpenMount v$VERSION"
+          if [[ "${{ steps.signing.outputs.signed }}" != "true" ]]; then
+            TITLE="OpenMount v$VERSION (unsigned)"
+          fi
+          ARGS=(create "$TAG" "$ZIP" "$ZIP.sha256" --title "$TITLE")
           if [ -f "$NOTES" ]; then
             ARGS+=(--notes-file "$NOTES")
           else
