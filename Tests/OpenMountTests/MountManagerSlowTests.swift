@@ -742,7 +742,7 @@ struct MountManagerSlowTests {
     @Test func statsPollerSurfacesPendingUploadsOnMountedRows() async throws {
         let fx = Fixtures()
         defer { fx.cleanup() }
-        let stubPrefix = "http://127.0.0.1:47901"
+        let stubPrefix = "http://127.0.0.1:47871"
         URLProtocolStub.setResponse(
             (200, #"{"diskCache":{"bytesUsed":421,"uploadsInProgress":1,"uploadsQueued":2},"inUse":1}"#),
             for: stubPrefix + "/vfs/stats"
@@ -752,7 +752,7 @@ struct MountManagerSlowTests {
         let drive = makeDrive(fx)
         let (manager, rclone, store) = makeHarness(
             fx,
-            rcPort: 47901,
+            rcPort: 47871,
             mountPath: drive.mountPath,
             rcClientFactory: { port, creds in
                 RcloneRCClient(port: port, credentials: creds, session: StubbedSession.make())
@@ -772,7 +772,7 @@ struct MountManagerSlowTests {
         #expect(surfaced)
         // Diagnostics for the surfaced failure: which observation landed?
         let rt = manager.runtime(for: drive.id)
-        #expect(rt.rcPort == 47901)
+        #expect(rt.rcPort == 47871)
         #expect(rt.cacheBytes == 421)
         #expect(rt.uploadsPending == 3)
 
@@ -785,7 +785,7 @@ struct MountManagerSlowTests {
     @Test func unmountClearsTheMountedPhaseUploadCountBeforeTearingDown() async throws {
         let fx = Fixtures()
         defer { fx.cleanup() }
-        let stubPrefix = "http://127.0.0.1:47902"
+        let stubPrefix = "http://127.0.0.1:47872"
         URLProtocolStub.setResponse(
             (200, #"{"diskCache":{"bytesUsed":99,"uploadsInProgress":5},"inUse":1}"#),
             for: stubPrefix + "/vfs/stats"
@@ -796,7 +796,7 @@ struct MountManagerSlowTests {
         let (manager, rclone, store) = makeHarness(
             fx,
             mountMode: "sticky",
-            rcPort: 47902,
+            rcPort: 47872,
             mountPath: drive.mountPath,
             rcClientFactory: { port, creds in
                 RcloneRCClient(port: port, credentials: creds, session: StubbedSession.make())
@@ -811,7 +811,7 @@ struct MountManagerSlowTests {
         #expect(surfaced)
         // Diagnostics: which observation landed?
         let rt = manager.runtime(for: drive.id)
-        #expect(rt.rcPort == 47902)
+        #expect(rt.rcPort == 47872)
         #expect(rt.cacheBytes == 99)
         #expect(rt.uploadsPending == 5)
 
