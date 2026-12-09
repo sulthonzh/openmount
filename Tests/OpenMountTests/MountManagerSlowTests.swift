@@ -766,7 +766,9 @@ struct MountManagerSlowTests {
 
         // The first tick is immediate: the pending count is visible on
         // the mounted row right away (queued + in-flight summed).
-        let surfaced = await waitFor(10) { manager.runtime(for: drive.id).uploadsPending == 3 }
+        // 30 s: 2-core CI runners can starve the poller's first tick
+        // past 10 s (the fd86110/bab8384 CI-starvation class).
+        let surfaced = await waitFor(30) { manager.runtime(for: drive.id).uploadsPending == 3 }
         #expect(surfaced)
         // Diagnostics for the surfaced failure: which observation landed?
         let rt = manager.runtime(for: drive.id)
@@ -805,7 +807,7 @@ struct MountManagerSlowTests {
 
         await manager.mount(drive)
         #expect(manager.phase(for: drive.id) == .mounted)
-        let surfaced = await waitFor(10) { manager.runtime(for: drive.id).uploadsPending == 5 }
+        let surfaced = await waitFor(30) { manager.runtime(for: drive.id).uploadsPending == 5 }
         #expect(surfaced)
         // Diagnostics: which observation landed?
         let rt = manager.runtime(for: drive.id)
