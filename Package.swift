@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) 2026 OpenMount contributors
 // swift-tools-version: 5.10
 // OpenMount - open-source macOS menu bar app that mounts cloud storage
 // (Google Drive, OneDrive, Dropbox, S3, SFTP) as native /Volumes drives
