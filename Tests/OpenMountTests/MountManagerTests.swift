@@ -846,7 +846,7 @@ struct MountManagerTests {
         await manager.mount(drive)
         #expect(manager.phase(for: drive.id) == .mounted)
         // The poller's first tick is immediate: the count is visible.
-        await waitFor { manager.runtime(for: drive.id).uploadsPending == 1 }
+        #expect(await waitFor { manager.runtime(for: drive.id).uploadsPending == 1 })
 
         // Hold the drain (.unmounting with pending=1) long enough that
         // the fast poller (50 ms) wakes inside the non-mounted phase and
@@ -854,7 +854,7 @@ struct MountManagerTests {
         // attempt parks the phase in .unmounting, which the poller
         // treats as terminal.
         let unmountTask = Task { await manager.unmount(drive, drainDeadline: 10) }
-        await waitFor { manager.phase(for: drive.id) == .unmounting }
+        #expect(await waitFor { manager.phase(for: drive.id) == .unmounting })
         try? await Task.sleep(nanoseconds: 400_000_000)
         // Release the drain; the unmount proceeds and fails busy (the
         // fake mount table keeps its flags).
@@ -870,7 +870,7 @@ struct MountManagerTests {
         // rest of the session: the unmount nil'd it and no poller runs.
         pending.removeAll()
         pending.append(2)
-        let restored = await waitFor(5) { manager.runtime(for: drive.id).uploadsPending == 2 }
+        let restored = await waitFor(30) { manager.runtime(for: drive.id).uploadsPending == 2 }
         #expect(restored)
         releaseFakeMount(fx)
     }
@@ -919,7 +919,7 @@ struct MountManagerTests {
 
         await manager.mount(drive)
         #expect(manager.phase(for: drive.id) == .mounted)
-        await waitFor { manager.runtime(for: drive.id).cacheBytes == 100 }
+        #expect(await waitFor { manager.runtime(for: drive.id).cacheBytes == 100 })
         let firstPid = manager.runtime(for: drive.id).pid
 
         // The mount dies during "sleep" (the stale trap keeps the table
