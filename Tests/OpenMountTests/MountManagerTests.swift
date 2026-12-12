@@ -2282,4 +2282,42 @@ struct MountManagerTests {
 
         await manager.unmount(drive)
     }
+
+    // MARK: - Drive connectivity
+
+    @MainActor
+    @Test func connectivityStartsUnknownTracksNetworkChangesAndSeedsNewMounts() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive1 = makeDrive(fx, name: "Alpha")
+        let drive2 = makeDrive(fx, name: "Beta")
+        let (manager, rclone, store) = makeHarness(
+            fx,
+            rcloneMountPaths: [drive1.mountPath, drive2.mountPath]
+        )
+        store.settings.remountOnWake = false
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive1)
+        store.upsert(drive2)
+
+        #expect(manager.runtime(for: drive1.id).connectivity == .unknown)
+        await manager.mount(drive1)
+        #expect(manager.phase(for: drive1.id) == .mounted)
+        #expect(manager.runtime(for: drive1.id).connectivity == .unknown)
+
+        manager.handleNetworkChange(online: false)
+        #expect(manager.runtime(for: drive1.id).connectivity == .offline)
+
+        manager.handleNetworkChange(online: true)
+        #expect(manager.runtime(for: drive1.id).connectivity == .online)
+
+        manager.handleNetworkChange(online: false)
+        await manager.mount(drive2)
+        #expect(manager.phase(for: drive2.id) == .mounted)
+        #expect(manager.runtime(for: drive1.id).connectivity == .offline)
+        #expect(manager.runtime(for: drive2.id).connectivity == .offline)
+
+        await manager.unmount(drive1)
+        await manager.unmount(drive2)
+    }
 }
