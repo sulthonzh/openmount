@@ -1,6 +1,6 @@
 # OpenMount Roadmap
 
-## Shipped (v0.6.0, December 2026)
+## Shipped (v0.6.1, December 2026)
 
 - ✅ NFS engine: kext-less, branded `OpenMount:` server name
 - ✅ FUSE engine: opt-in for macFUSE/FUSE-T users
@@ -33,6 +33,14 @@
 - ✅ 100% line coverage gate, CI-enforced
 - ✅ Homebrew distribution (brew install --cask sulthonzh/tap/openmount)
 - ✅ Universal binary (arm64 + x86_64, one download every Mac)
+- ✅ v0.6.1: the FinderSync extension actually loads - the appex built
+  as a true executable with the sandbox entitlement embedded, the
+  extension runtime as its entry point, and the principal class
+  registered with the ObjC runtime (three stacked silent defects fixed,
+  four hard-fail build gates added; the v0.6.0 menu never appeared)
+- ✅ v0.6.1: health-check remounts reap the adopted rclone process
+  before spawning its replacement (no more orphaned serve processes
+  after network blips plus app restarts)
 
 ## Fork capabilities (in-repo, shippable only by signing forks)
 
