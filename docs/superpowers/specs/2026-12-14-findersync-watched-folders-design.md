@@ -142,11 +142,11 @@ side. The app, which is not sandboxed, is free to send the list.
 A new file, `Sources/OpenMountCore/Services/FinderSyncBridge.swift`, owns the
 app's half of the contract:
 
-- `watchedFolders(in:phaseOf:)`: a pure function returning the stored
-  `mountPath` of every drive whose phase is `.mounted`, in store order, with
-  surrounding whitespace removed. It forwards absolute paths only and does
-  nothing else to them: no `realpath`, no standardization, no file system
-  access, because this runs on the main actor.
+- `watchedFolders(in:phases:)`: a pure function returning the stored
+  `mountPath` of every drive whose phase is `.mounted`, in store order. It
+  forwards absolute paths only and does nothing else to them: no
+  `realpath`, no standardization, no trimming, no file system access,
+  because this runs on the main actor.
 - `post(folders:)`: posts the notification with `deliverImmediately: true`.
 - The two names and the payload key, as constants.
 
@@ -183,7 +183,11 @@ framework needs. It gains:
 - a second initializer, `init(register:)`, whose closure receives every set
   of URLs the extension registers. The production default assigns
   `FIFinderSyncController.default().directoryURLs`. The harness needs this
-  seam because the controller cannot be read back without a host.
+  seam because the controller cannot be read back without a host. It does
+  not start the extension: `start()` runs the start-up sequence, so tests
+  of the registration logic run without a live observer.
+- `start()`: the start-up sequence below. The zero-argument initializer
+  calls it.
 - at start: register `/Volumes`, log it, observe `watchedFolders`, then post
   the request.
 - on `watchedFolders`: register the new set only when the folder list
@@ -238,8 +242,8 @@ Extension, in `FinderSyncExtensionTests`:
 7. At start the extension posts the request.
 8. The app's notification arrives: the folders are registered.
 
-Tests 7, 8 and 12 use real delivery through the notification center with a
-bounded wait, the same shape as the existing click test.
+Test 8 uses real delivery through the notification center with a bounded
+wait, the same shape as the existing click test.
 
 App, in `FinderSyncBridgeTests` and `MountManagerTests`:
 
@@ -248,6 +252,17 @@ App, in `FinderSyncBridgeTests` and `MountManagerTests`:
 10. Mounting a drive publishes its folder; unmounting publishes without it.
 11. Deleting a mounted drive publishes without it.
 12. The extension's request is answered with the current folders.
+13. The post reaches a real observer with the folder list
+    (`FinderSyncBridgeTests`).
+14. With no publisher injected, mounting reaches a real observer: the
+    production wiring end to end (`MountManagerTests`).
+15. A click with a path dispatches the refresh; without one it only logs
+    (`MountManagerTests`).
+
+Tests 8, 12, 13 and 14 use real delivery through the notification center
+with a bounded wait, the same shape as the existing click test. Tests that
+listen assert that an entry arrived, never an exact count, because other
+tests publish real notifications on the same channel at the same time.
 
 ### Documentation
 
