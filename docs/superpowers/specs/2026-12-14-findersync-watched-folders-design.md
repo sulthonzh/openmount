@@ -344,3 +344,15 @@ machine confirm, and then tag `v0.8.1`.
 - The extension still registers `/Volumes`. If another extension claims the
   same folder, one of the two loses there; this change only makes sure our
   own drives are not lost with it.
+- The notification channel is open to every process in the login session;
+  `DistributedNotificationCenter` has no sender check. A local process can
+  post a folder list of its own, so the extension may watch folders that are
+  not ours, or fall back to `/Volumes` alone until the app's next publish.
+  It cannot make the app act on a drive it does not own: a click is matched
+  against the configured drives before anything runs. The refresh
+  notification had the same exposure before this change.
+- The test suite posts through the real distributed notification center. On a
+  machine where a build with this change is installed, the running extension
+  applies the fixture paths the suite sends, so the menu inside drives may be
+  missing until the app sends the real list again. Mount or unmount a drive
+  in the app, or relaunch it, to restore it.
