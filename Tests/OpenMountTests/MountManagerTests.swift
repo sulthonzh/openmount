@@ -327,6 +327,7 @@ struct MountManagerTests {
         authorizeInterrupt: Bool = false,
         userinfoSucceeds: Bool = true,
         rcClientFactory: ((Int?, RCCredentials) -> RcloneRCClient?)? = nil,
+        watchedFoldersPublisher: (([String]) -> Void)? = nil,
         offersFuseEngine: Bool = Brand.offersFuseEngine
     ) -> (manager: MountManager, rclone: RcloneService, store: ConfigStore) {
         let path = mountPath ?? fx.root.appendingPathComponent("Vol").path
@@ -372,7 +373,15 @@ struct MountManagerTests {
                 store: store,
                 rclone: rclone,
                 dependencies: deps,
-                rcClientFactory: rcClientFactory
+                rcClientFactory: rcClientFactory,
+                watchedFoldersPublisher: watchedFoldersPublisher ?? { FinderSyncBridge.post(folders: $0) }
+            )
+        } else if let watchedFoldersPublisher {
+            manager = MountManager(
+                store: store,
+                rclone: rclone,
+                dependencies: deps,
+                watchedFoldersPublisher: watchedFoldersPublisher
             )
         } else {
             manager = MountManager(store: store, rclone: rclone, dependencies: deps)
@@ -2437,6 +2446,80 @@ struct MountManagerTests {
         #expect(errored)
         #expect(manager.phase(for: drive.id) == .mounted)
 
+        await manager.unmount(drive)
+    }
+
+    // MARK: - FinderSync watched folders
+
+    @MainActor
+    @Test func mountingAndUnmountingPublishTheWatchedFolderList() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx)
+        let published = LockedArray<[String]>()
+        let (manager, rclone, store) = makeHarness(
+            fx,
+            mountPath: drive.mountPath,
+            watchedFoldersPublisher: { published.append($0) }
+        )
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+
+        await manager.mount(drive)
+        #expect(manager.phase(for: drive.id) == .mounted)
+        #expect(published.snapshot().last == [drive.mountPath])
+
+        await manager.unmount(drive)
+        #expect(published.snapshot().last == [])
+    }
+
+    @MainActor
+    @Test func deletingAMountedDrivePublishesTheListWithoutIt() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx)
+        let published = LockedArray<[String]>()
+        let (manager, rclone, store) = makeHarness(
+            fx,
+            mountPath: drive.mountPath,
+            watchedFoldersPublisher: { published.append($0) }
+        )
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+        await manager.mount(drive)
+        #expect(published.snapshot().last == [drive.mountPath])
+
+        try await manager.deleteDrive(drive)
+
+        #expect(store.drives.isEmpty)
+        #expect(published.snapshot().last == [])
+    }
+
+    @MainActor
+    @Test func mountingPublishesThroughTheRealNotificationCenter() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx)
+        let delivered = LockedArray<[String]>()
+        let token = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification),
+            object: nil,
+            queue: nil
+        ) { note in
+            if let folders = note.userInfo?[FinderSyncBridge.foldersKey] as? [String] {
+                delivered.append(folders)
+            }
+        }
+        defer { DistributedNotificationCenter.default().removeObserver(token) }
+        // No publisher injected: this is the production wiring.
+        let (manager, rclone, store) = makeHarness(fx, mountPath: drive.mountPath)
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+
+        await manager.mount(drive)
+
+        let arrived = await waitFor(30) { delivered.snapshot().contains([drive.mountPath]) }
+        #expect(arrived)
         await manager.unmount(drive)
     }
 

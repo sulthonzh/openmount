@@ -101,6 +101,10 @@ final class MountManager: ObservableObject {
     /// constructs the real client on the shared session - identical
     /// production behavior).
     private let rcClientFactory: (Int?, RCCredentials) -> RcloneRCClient?
+    /// Sends the watched-folder list to the FinderSync extension.
+    /// Injectable so tests assert what was published without distnoted
+    /// timing (ARCHITECTURE.md, Rule 4).
+    private let watchedFoldersPublisher: ([String]) -> Void
 
     /// Per-drive rclone log files (mode 600, truncated per mount session).
     /// Derived from the store's directory so test harnesses stay isolated
@@ -111,12 +115,14 @@ final class MountManager: ObservableObject {
         store: ConfigStore,
         rclone: RcloneService,
         dependencies: DependencyManager,
-        rcClientFactory: @escaping (Int?, RCCredentials) -> RcloneRCClient? = { RcloneRCClient(port: $0, credentials: $1) }
+        rcClientFactory: @escaping (Int?, RCCredentials) -> RcloneRCClient? = { RcloneRCClient(port: $0, credentials: $1) },
+        watchedFoldersPublisher: @escaping ([String]) -> Void = { FinderSyncBridge.post(folders: $0) }
     ) {
         self.store = store
         self.rclone = rclone
         self.dependencies = dependencies
         self.rcClientFactory = rcClientFactory
+        self.watchedFoldersPublisher = watchedFoldersPublisher
         let logs = store.directory.appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: logs.path)
@@ -626,6 +632,9 @@ final class MountManager: ObservableObject {
         processes[drive.id] = nil
         runtimes[drive.id] = nil
         store.remove(driveID: drive.id)
+        // A busy drive is force-unmounted above without a phase
+        // change, so the crossing in updateRuntime did not see it.
+        publishWatchedFolders()
     }
 
     // MARK: - Finder
@@ -664,6 +673,14 @@ final class MountManager: ObservableObject {
                 self.handleFinderSyncRefresh(path: path)
             }
         }
+    }
+
+    /// Tells the FinderSync extension which folders to watch.
+    private func publishWatchedFolders() {
+        let folders = FinderSyncBridge.watchedFolders(in: store.drives, phases: runtimes.mapValues(\.phase))
+        let listed = folders.joined(separator: ", ")
+        Log.finder.log("Sending \(folders.count) watched folder(s): \(listed, privacy: .public)")
+        watchedFoldersPublisher(folders)
     }
 
     func handleFinderSyncRefresh(path: String) {
@@ -1178,8 +1195,12 @@ final class MountManager: ObservableObject {
 
     private func updateRuntime(_ id: UUID, _ mutate: (inout DriveRuntime) -> Void) {
         var runtime = runtimes[id] ?? DriveRuntime(connectivity: lastConnectivity)
+        let wasMounted = runtime.phase == .mounted
         mutate(&runtime)
         runtimes[id] = runtime
+        // A drive entering or leaving .mounted changes the folder list
+        // the FinderSync extension watches.
+        if (runtime.phase == .mounted) != wasMounted { publishWatchedFolders() }
     }
 
     func refreshLogTail(for id: UUID) {
