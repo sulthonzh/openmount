@@ -633,8 +633,8 @@ final class MountManager: ObservableObject {
         processes[drive.id] = nil
         runtimes[drive.id] = nil
         store.remove(driveID: drive.id)
-        // A busy drive is force-unmounted above without a phase
-        // change, so the crossing in updateRuntime did not see it.
+        // A drive whose unmount failed stays .mounted (F1) and may still be
+        // force-unmounted above; updateRuntime never sees that removal.
         publishWatchedFolders()
     }
 
