@@ -30,6 +30,7 @@ CORE_SOURCES=(
     Sources/OpenMountCore/Services/ServiceProtocols.swift
     Sources/OpenMountCore/Services/Brand.swift
     Sources/OpenMountCore/Services/MountManager.swift
+    Sources/OpenMountCore/Services/FinderSyncBridge.swift
     Sources/OpenMountCore/Services/NetworkMonitor.swift
     Sources/OpenMountCore/Services/LoginItemManager.swift
     Sources/OpenMountCore/Services/AppUpdateMonitor.swift
@@ -55,6 +56,7 @@ TEST_SOURCES=(
     Tests/OpenMountTests/ConfigStoreMoreTests.swift
     Tests/OpenMountTests/BrandTests.swift
     Tests/OpenMountTests/FinderSyncExtensionTests.swift
+    Tests/OpenMountTests/FinderSyncBridgeTests.swift
     Tests/OpenMountTests/ProtocolAdoptionTests.swift
     Tests/OpenMountTests/WizardStateTests.swift
     Tests/OpenMountTests/MountStateMoreTests.swift
