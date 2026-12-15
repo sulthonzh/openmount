@@ -70,7 +70,8 @@ struct RcloneService {
 Boundaries that cross process, network, or filesystem lines are
 closures. Tests replace them with deterministic fakes. The current
 seams: `rcClientFactory`, `onEditDrive`, `pickRefreshFolder`,
-`pickKeyFile`, `pickMountDirectory`, `serverNameProvider`.
+`pickKeyFile`, `pickMountDirectory`, `serverNameProvider`,
+`watchedFoldersPublisher`.
 When you add a new boundary, follow the same pattern.
 
 ### Rule 5: Service surfaces are compile-enforced contracts
@@ -154,6 +155,7 @@ Sources/OpenMountCore/
   Services/
     ServiceProtocols.swift  ← the injectable protocol layer
     MountManager.swift      ← the orchestrator (engine-agnostic)
+    FinderSyncBridge.swift  ← the app's half of the FinderSync contract
     RcloneService.swift     ← rclone command building + process lifecycle
     RCCredentialStore.swift ← RC credential persistence
     OAuthService.swift      ← OAuth account management
@@ -185,7 +187,7 @@ Sources/OpenMountCore/
   Utilities.swift           ← shared utilities
 
 Sources/OpenMountFinderSync/  ← the FinderSync extension (separate appex)
-  FinderSyncExtension.swift  ← watches /Volumes, posts refresh requests
+  FinderSyncExtension.swift  ← watches /Volumes and the mounted drives, posts refresh requests
 
 Sources/OpenMountFS/        ← the FSKit extension (separate target)
   OpenMountFS.swift         ← @main entry

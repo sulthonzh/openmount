@@ -116,6 +116,11 @@ browse a folder inside a mounted drive. It triggers rclone's
 `vfs/refresh` for that folder, so freshly uploaded files from another
 machine appear immediately without clearing the whole VFS cache.
 
+The extension watches `/Volumes` together with the mount point of every
+mounted drive, including drives mounted at a custom location. The app
+tells the extension which folders those are whenever a drive mounts or
+ejects.
+
 The menu item comes from a FinderSync extension embedded in the app.
 macOS requires a one-time approval, and the setting has moved around
 across macOS versions:
@@ -130,6 +135,20 @@ across macOS versions:
   `pluginkit -e use -i org.openmount.app.FinderSync`
 
 Until approved, the menu item stays hidden and everything else works.
+
+If the menu is still missing after approval, look at what the app and
+the extension told each other:
+
+```bash
+log show --last 30m --predicate 'subsystem BEGINSWITH "org.openmount"'
+```
+
+Right after `Watching: /Volumes` the log should list the mount point of
+each mounted drive, and a right-click inside a drive should add a
+`Finder asked for a menu` line. The output names your drives. If the
+mount points are listed but the menu line never appears, Finder is not
+matching the folder on your macOS version: please open an issue and
+paste that output.
 
 ## Encryption
 
