@@ -130,6 +130,7 @@ final class MountManager: ObservableObject {
         // After all stored properties are initialized (Swift requires
         // this ordering before self can be captured).
         observeFinderSyncRefresh()
+        observeFinderSyncRequests()
     }
 
     /// Test seam: drops the in-memory runtime/process/rc state exactly
@@ -668,11 +669,39 @@ final class MountManager: ObservableObject {
             // Delivers on queue: .main (guaranteed above); assumeIsolated
             // lets the Sendable closure touch MainActor state.
             MainActor.assumeIsolated {
-                guard let self,
-                      let path = notification.userInfo?["path"] as? String else { return }
-                self.handleFinderSyncRefresh(path: path)
+                self?.handleFinderSyncClick(notification.userInfo)
             }
         }
+    }
+
+    /// Observes the FinderSync extension's start-up request. Every
+    /// copy of the extension asks when it launches, and it can launch
+    /// before the app has posted anything.
+    private func observeFinderSyncRequests() {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // Delivers on queue: .main; assumeIsolated lets the Sendable
+            // closure touch MainActor state.
+            MainActor.assumeIsolated {
+                self?.publishWatchedFolders()
+            }
+        }
+    }
+
+    /// The extension's click: a folder path when Finder supplied a
+    /// target. A click that arrives without one is logged rather than
+    /// ignored, because that is how a macOS release that strips the
+    /// payload of a sandboxed sender would show up.
+    func handleFinderSyncClick(_ userInfo: [AnyHashable: Any]?) {
+        guard let path = userInfo?["path"] as? String else {
+            Log.finder.warning("Refresh click arrived without a folder path")
+            return
+        }
+        Log.finder.log("Refresh click for \(path, privacy: .public)")
+        handleFinderSyncRefresh(path: path)
     }
 
     /// Tells the FinderSync extension which folders to watch.

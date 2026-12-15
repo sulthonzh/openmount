@@ -2523,6 +2523,87 @@ struct MountManagerTests {
         await manager.unmount(drive)
     }
 
+    @MainActor
+    @Test func theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let drive = makeDrive(fx)
+        let published = LockedArray<[String]>()
+        let (manager, rclone, store) = makeHarness(
+            fx,
+            mountPath: drive.mountPath,
+            watchedFoldersPublisher: { published.append($0) }
+        )
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+        await manager.mount(drive)
+        published.removeAll()
+
+        // What every copy of the extension posts when it launches.
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+
+        // Real delivery through distnoted, on the main queue.
+        let answered = await waitFor(30) { published.snapshot().contains([drive.mountPath]) }
+        #expect(answered)
+        await manager.unmount(drive)
+    }
+
+    @MainActor
+    @Test func handleFinderSyncClickDispatchesAPathAndOnlyLogsWithoutOne() async throws {
+        let fx = Fixtures()
+        defer { fx.cleanup() }
+        let port = 49234
+        let prefix = "http://127.0.0.1:\(port)"
+        let refreshHits = LockedArray<String>()
+        RecordingURLProtocol.setHandler(forPrefix: prefix) { request, data in
+            if request.url?.path == "/vfs/stats" {
+                return (200, #"{"diskCache":{"bytesUsed":0},"inUse":1}"#)
+            }
+            if request.url?.path == "/core/quit" {
+                return (200, "{}")
+            }
+            let decoded = (data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
+            let dir = decoded["dir"] ?? ""
+            refreshHits.append(dir)
+            return (200, #"{"result":{"\#(dir)":"OK"}}"#)
+        }
+        defer { RecordingURLProtocol.removeHandler(forPrefix: prefix) }
+
+        let session = RecordingURLProtocol.session()
+        let clicksPath = fx.root.appendingPathComponent("Clicks").path
+        let drive = CloudDrive(name: "Clicks", remoteName: "omremote", provider: .googleDrive, mountPath: clicksPath)
+        let (manager, rclone, store) = makeHarness(
+            fx,
+            rcPort: port,
+            mountPath: clicksPath,
+            rcClientFactory: { port, creds in
+                RcloneRCClient(port: port, credentials: creds, session: session)
+            }
+        )
+        await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
+        store.upsert(drive)
+        await manager.mount(drive)
+        #expect(manager.phase(for: drive.id) == .mounted)
+
+        // No payload, and a payload whose path is not a string: both
+        // only log, nothing is refreshed.
+        manager.handleFinderSyncClick(nil)
+        manager.handleFinderSyncClick(["path": 7])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        #expect(refreshHits.snapshot().isEmpty)
+
+        manager.handleFinderSyncClick(["path": clicksPath])
+        let dispatched = await waitFor(30) { !refreshHits.snapshot().isEmpty }
+        #expect(dispatched)
+
+        await manager.unmount(drive)
+    }
+
     // MARK: - Drive connectivity
 
     @MainActor
