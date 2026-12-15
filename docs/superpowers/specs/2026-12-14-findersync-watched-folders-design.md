@@ -30,10 +30,17 @@ their folder" (developer.apple.com/forums/thread/766680).
 | Machine | macOS | Build | Menu inside a mounted drive | Menu in the `/Volumes` folder | `dirMap` for our extension |
 |---|---|---|---|---|---|
 | Maintainer Mac | 26.3 | v0.8.0 | present | present | `file:///Volumes/` |
-| Reporter (issue #110) | 27.2.1 | v0.8.0 | absent | not yet reported | empty |
+| Reporter (issue #110) | 27.2.1 | v0.8.0 | absent | not yet reported | empty, then `file:///Volumes/` |
 
 `dirMap` is the folder list Finder caches for each extension under the global
 preference key `com.apple.finder.SyncExtensions`.
+
+Update of 2026-12-15 (issue comment 7720524971, posted after the four
+diagnostic steps were requested; it does not say which of them were run): the
+extension is still enabled under `pluginkit`, Finder itself hosts the process
+(`osservice<com.apple.Finder(501)>`, as on the working machine), and `dirMap`
+now lists `file:///Volumes/` for our extension, where the first report showed
+it empty. The menu is still absent inside mounted drives.
 
 Other verified facts:
 
@@ -75,6 +82,16 @@ proven:
 3. Finder on that machine never received, or no longer keeps, our
    registration; its cached folder list for us is empty.
 
+The evidence of 2026-12-15 rules out the third: Finder has our `/Volumes`
+registration, Finder hosts the process, the extension is enabled, and the menu
+is still absent inside the drives. The first and the second remain. The
+reporter describes the mechanism of the first: in Finder's folder tree a
+mounted volume's parent is the Computer node, not `/Volumes`, and Finder
+decides containment by walking parents, so a registration of `/Volumes` never
+matches a path inside a volume. He did not say whether he read that from a
+running Finder or from the binaries. The test that would separate the second
+from the first, the other two extensions switched off, has not been reported.
+
 All three call for the same change: register the folders the app actually
 mounts, explicitly, and keep them current. Under 1 and 3 that is the fix.
 Under 2 it gives Finder an uncontested claim on our own drives. Either way the
@@ -92,6 +109,8 @@ Open questions, to be settled by evidence from macOS 27:
 - Should `/Volumes` stay registered once explicit roots exist? It stays in
   this change. If explanation 2 is confirmed, a follow-up drops it.
 - Does a click still carry its folder path on macOS 27? See risk R3.
+- Which of the two remaining explanations holds on the reporter's machine?
+  The log lines this change adds answer that from his next report.
 
 ## Goals
 
