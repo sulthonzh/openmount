@@ -108,9 +108,9 @@ Open questions, to be settled by evidence from macOS 27:
 - Are explicit drive roots matched on macOS 27? Expected; unverified.
 - Should `/Volumes` stay registered once explicit roots exist? It stays in
   this change. If explanation 2 is confirmed, a follow-up drops it.
-- Does a click still carry its folder path on macOS 27? See risk R3. Measured on
-  macOS 26.3 on 2026-12-16: it does not, with or without this change (see Honest
-  limits).
+- Does a click still carry its folder path on macOS 27? See risk R3. On macOS
+  26.3 it did not (measured 2026-12-16). The addendum of that day changes the
+  click's carriage; the new carriage is unverified on macOS 27.
 - Which of the two remaining explanations holds on the reporter's machine?
   The log lines this change adds answer that from his next report.
 
@@ -153,6 +153,7 @@ Two distributed notifications, on the channel the click already uses:
 |---|---|---|
 | app to extension | `org.openmount.app.watchedFolders` | `userInfo["folders"]`: array of absolute path strings |
 | extension to app | `org.openmount.app.requestWatchedFolders` | none |
+| extension to app | `org.openmount.app.refreshFolder` (the click) | none; the clicked folder's path is the notification's `object` (see the addendum of 2026-12-16) |
 
 The request carries no payload on purpose. Apple documents that a sandboxed
 sender must post `userInfo` as `nil`, and the extension is the sandboxed
@@ -341,7 +342,7 @@ machine confirm, and then tag `v0.8.1`.
 |---|---|---|---|
 | R1 | The sandboxed extension does not receive the app's notification. Apple documents no restriction on a sandboxed observer; it is unverified. | The log shows the start line and no later change. | Hand the list over through a file under a read-only home-relative exception, or let the extension list mounted volumes itself. |
 | R2 | macOS 27 does not match explicit drive roots either. | The log shows no menu request. | A Finder Service that does not depend on folder matching. |
-| R3 | The click loses its path. Apple documents that a sandboxed sender must post no `userInfo`; the click relies on it arriving. Measured on macOS 26.3 on 2026-12-16: the system discards that notification, so the risk is not specific to macOS 27. | The extension logs the click and the app logs none. | Carry the path as the notification's `object`, with no payload: posts of a sandboxed probe sender arrived that way on 2026-12-16. A file is the fallback behind that. |
+| R3 | The click loses its path. Apple documents that a sandboxed sender must post no `userInfo`; the click relied on it arriving. Measured on macOS 26.3 on 2026-12-16: the system discards that notification, so the risk is not specific to macOS 27. | The extension logs the click and the app logs none. | Applied by the addendum of 2026-12-16: the path is the notification's `object`, with no payload. A file is the fallback behind that. |
 | R4 | A regression on macOS 26.3. | The two-right-click check fails on the pre-release. | Revert. `/Volumes` stays registered, so the old path is unchanged. |
 | R5 | The two real-delivery tests are slow or flaky on CI. | A red CI run. | A bounded wait, then a ledger entry with challenge evidence if a line stays uncovered. |
 
@@ -376,12 +377,91 @@ machine confirm, and then tag `v0.8.1`.
   the click of 2026-12-16 the extension's own record reads `attempt to post
   distributed notification ... thwarted`, and the same notification, posted
   by hand from outside the sandbox two minutes later, reached the app. The
-  defect is older than this change; v0.8.0 posts the same way. This change
-  leaves the click alone. The remedy is a separate change (risk R3 names
-  the measured one).
+  defect is older than this change; v0.8.0 posts the same way. The addendum
+  of 2026-12-16 changes the carriage; this limit describes the state before
+  it.
 - How fast Finder shows the menu inside a drive after a fresh registration
   rests on two observations of 2026-12-16, each made at the first probe
   after a Finder restart: three minutes (the first fix build) and about
   six minutes (the build with the click change). Finder's own record of
   the registered folders follows the extension late, from seconds to
   minutes.
+
+## Addendum of 2026-12-16: the click's carriage (a change of its own)
+
+The test on the owner's Mac found that a click does not reach the app (see
+Honest limits). That defect predates this change, and its remedy is not part
+of it. The remedy is one commit of its own, stacked on this change, and it
+ships as a pull request of its own only on the owner's decision. This
+section is its design. The non-goal "Changing how a click reaches the app"
+describes this change, not the follow-up.
+
+### Measurement, macOS 26.3, 2026-12-16
+
+- A sandboxed sender may not put a `userInfo` payload on a distributed
+  notification. When it tries, the system discards the whole notification
+  and logs `attempt to post distributed notification ... thwarted by
+  sandboxing` for the sender. So every real click ended at the extension:
+  it logged `Refresh clicked for <path>`, and the app logged nothing.
+- A sandboxed sender's post without a payload arrives, and so does a post
+  whose `object` is a string. Measured with a sandboxed probe bundle, six
+  posts of six arrived with a string in `object`: a plain path, and paths
+  with accents, CJK characters, an emoji, 1,009 characters, an embedded
+  line break, a quote and a backslash. The same sender's post with a
+  `userInfo` was discarded.
+- The test suite could not catch this: its harness is not sandboxed, and a
+  payload is delivered there. The click test passed while the click did not
+  work from a real install.
+
+### Change
+
+The contract table above already shows it: the clicked folder's path is the
+notification's `object`, and `userInfo` is nil.
+
+- `FinderSyncExtension.postRefreshNotification` posts `object: path,
+  userInfo: nil`. Nothing else in the extension moves.
+- `MountManager.observeFinderSyncRefresh` passes
+  `notification.object as? String` to `handleFinderSyncClick(_:)`, whose
+  argument is now `String?`. A path that is not a string is the no-path
+  case: it logs a warning and refreshes nothing.
+- What follows is unchanged: the path is matched against the configured
+  drives before anything runs, and the app logs
+  `Refresh click for <path>` at the default level.
+
+### Tests
+
+Two existing tests carry the change. The click test was changed first and
+failed while the extension still sent the payload.
+
+- `postedNotificationCarriesTheFolderPath` (`FinderSyncExtensionTests`)
+  listens at the real notification center and now records the
+  notification's `object` and whether it has a payload. It requires the
+  path and "no payload", and fails on "has a payload".
+- `handleFinderSyncClickDispatchesAPathAndOnlyLogsWithoutOne`
+  (`MountManagerTests`, spec test 15) calls the handler with `nil` (it only
+  logs) and with the path (it dispatches). The `nil` is what a release
+  that strips the `object` of a sandboxed sender would deliver.
+
+The real-delivery test cannot show the sandbox's behaviour, because the
+harness is not sandboxed. It pins the carriage, so that the payload does
+not return unnoticed.
+
+### Checked on the owner's Mac, macOS 26.3, 2026-12-16
+
+With the built app installed, one click on "Refresh with OpenMount" in the
+menu of a file inside a mounted drive: the extension logged
+`Refresh clicked for /Volumes/<drive>` and the app logged
+`Refresh click for /Volumes/<drive>` five milliseconds later. The log held
+no `thwarted` line for the extension, and no
+`Folder refresh failed`, which the app logs for every failed refresh.
+
+### Limits of the follow-up
+
+- The new carriage is measured on macOS 26.3 only.
+- rclone writes nothing to its log for a refresh call, so the refresh
+  itself was not observed directly. Observed are the handover into the
+  app's refresh routine and the absence of a failure line.
+- If a release strips the `object` of a sandboxed sender as well, the
+  symptom is explicit: the extension logs `Refresh clicked for <path>` and
+  the app logs `Refresh click arrived without a folder path`. A file in a
+  place both processes can reach is the fallback behind that.
