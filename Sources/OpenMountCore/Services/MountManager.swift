@@ -658,8 +658,8 @@ final class MountManager: ObservableObject {
     /// main actor so a stale NFS mount can never block UI responsiveness.
     /// Observes the FinderSync extension's distributed notification
     /// ("Refresh with OpenMount" from Finder's right-click menu). The
-    /// extension is sandboxed and cannot call the main app directly;
-    /// DistributedNotificationCenter crosses that boundary.
+    /// sandboxed extension cannot call the app or post a payload, so the
+    /// clicked path is the notification's `object`.
     private func observeFinderSyncRefresh() {
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(rawValue: "org.openmount.app.refreshFolder"),
@@ -669,7 +669,7 @@ final class MountManager: ObservableObject {
             // Delivers on queue: .main (guaranteed above); assumeIsolated
             // lets the Sendable closure touch MainActor state.
             MainActor.assumeIsolated {
-                self?.handleFinderSyncClick(notification.userInfo)
+                self?.handleFinderSyncClick(notification.object as? String)
             }
         }
     }
@@ -694,9 +694,9 @@ final class MountManager: ObservableObject {
     /// The extension's click: a folder path when Finder supplied a
     /// target. A click that arrives without one is logged rather than
     /// ignored, because that is how a macOS release that strips the
-    /// payload of a sandboxed sender would show up.
-    func handleFinderSyncClick(_ userInfo: [AnyHashable: Any]?) {
-        guard let path = userInfo?["path"] as? String else {
+    /// `object` of a sandboxed sender would show up.
+    func handleFinderSyncClick(_ path: String?) {
+        guard let path else {
             Log.finder.warning("Refresh click arrived without a folder path")
             return
         }

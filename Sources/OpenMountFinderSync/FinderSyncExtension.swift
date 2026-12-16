@@ -24,8 +24,8 @@ private let log = Logger(
 /// app reports as mounted, because mount points are configurable per
 /// drive and only the app knows them. Communicates with the main app
 /// via DistributedNotificationCenter (no XPC, no App Groups, no shared
-/// files: the extension is sandboxed, the main app is not, and a
-/// distributed notification crosses that boundary cleanly).
+/// files: the extension is sandboxed, the main app is not, and only the
+/// app's notifications may carry a payload; see postRefreshNotification).
 /// The FinderSync framework resolves NSExtensionPrincipalClass
 /// ("FinderSyncExtension") through the ObjC runtime before
 /// instantiating the class; the @objc name pins the lookup.
@@ -33,7 +33,8 @@ private let log = Logger(
 /// name, the lookup fails, and the extension aborts in begin().
 @objc(FinderSyncExtension)
 class FinderSyncExtension: FIFinderSync, @unchecked Sendable {
-    /// The distributed notification the main app observes.
+    /// The distributed notification the main app observes. The clicked
+    /// path is its `object`; the payload is nil (see postRefreshNotification).
     static let refreshNotification = "org.openmount.app.refreshFolder"
     /// The distributed notification carrying the folders to watch,
     /// `userInfo[foldersKey]` as an array of absolute paths. The main
@@ -124,15 +125,25 @@ class FinderSyncExtension: FIFinderSync, @unchecked Sendable {
     /// The notification hop the main app observes. Static and internal
     /// so the test harness can drive the post directly: the wiring
     /// must be covered, not inferred from the private action alone.
+    /// The path is the notification's `object` and `userInfo` is nil.
+    /// Apple documents that a sandboxed sender must post `userInfo` as
+    /// nil, and macOS 26.3 discards the whole notification that carries
+    /// one ("attempt to post distributed notification ... thwarted",
+    /// measured 2026-12-16 with a sandboxed probe sender). That is why
+    /// the click never reached the app while the path travelled as
+    /// `userInfo`. A string in `object` passes: measured with the same
+    /// sender for a plain path and for names with accents, CJK
+    /// characters, an emoji, 1,000 characters, an embedded line break,
+    /// a quote and a backslash.
     static func postRefreshNotification(path: String) {
-        // Tell the main app which folder to refresh. The notification
-        // carries the path; the main app's observer resolves it to a
-        // drive and calls refreshFolder(_:on:).
+        // Tell the main app which folder to refresh. The main app's
+        // observer takes the path from the notification's `object`,
+        // resolves it to a drive and calls refreshFolder(_:on:).
         log.log("Refresh clicked for \(path, privacy: .public)")
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name(rawValue: Self.refreshNotification),
-            object: nil,
-            userInfo: ["path": path],
+            object: path,
+            userInfo: nil,
             deliverImmediately: true
         )
     }

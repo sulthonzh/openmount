@@ -59,6 +59,15 @@ struct FinderSyncExtensionTests {
         #expect(FinderSyncExtension.refreshNotification == "org.openmount.app.refreshFolder")
     }
 
+    /// The click's hop, through the real notification center. The path
+    /// is the notification's `object` and the payload is nil: a sandboxed
+    /// sender may not put a `userInfo` on a distributed notification. The
+    /// system discards the whole notification and logs "thwarted by
+    /// sandboxing", and the installed extension is that sender. This
+    /// harness is not sandboxed, so a payload is delivered here; that is
+    /// how the earlier carriage passed this test and never reached the
+    /// app from a real install (measured 2026-12-16 on macOS 26.3). So
+    /// the nil is asserted, not assumed.
     @Test func postedNotificationCarriesTheFolderPath() async {
         let box = NotificationBox()
         let token = DistributedNotificationCenter.default().addObserver(
@@ -66,7 +75,8 @@ struct FinderSyncExtensionTests {
             object: nil,
             queue: nil
         ) { note in
-            box.record(note.userInfo?["path"] as? String)
+            box.record(note.object as? String)
+            box.record(note.userInfo == nil ? "no payload" : "has a payload")
         }
         defer { DistributedNotificationCenter.default().removeObserver(token) }
 
@@ -78,9 +88,10 @@ struct FinderSyncExtensionTests {
         // passing locally and on rerun). The same bounded-patience
         // shape every other real-process wait in this suite uses.
         let delivered = await waitFor(30) {
-            box.paths.contains("/Volumes/Example Drive")
+            box.paths.contains("/Volumes/Example Drive") && box.paths.contains("no payload")
         }
         #expect(delivered)
+        #expect(!box.paths.contains("has a payload"))
     }
 
     @Test func refreshWithoutAHostTargetReturnsQuietly() {
