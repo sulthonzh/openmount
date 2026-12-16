@@ -117,6 +117,7 @@ task, stop and report.
 | 13 | `postCarriesTheFolderListThroughTheNotificationCenter` | 1 |
 | 14 | `mountingPublishesThroughTheRealNotificationCenter` | 3 |
 | 15 | `handleFinderSyncClickDispatchesAPathAndOnlyLogsWithoutOne` | 4 |
+| 16 | `extensionBuildParsesItsSourceAsALibrary` | added 2026-12-16, see the end of this plan |
 
 ---
 
@@ -1403,15 +1404,16 @@ Fixes the missing "Refresh with OpenMount" menu inside mounted drives for setups
 
 - The app tells the FinderSync extension which folders to watch: the mount point of every mounted drive, plus `/Volumes` as before. The extension asks for the list when it starts and re-registers only when it changes.
 - Both sides log what they do at the default level, so one command shows the whole exchange: `log show --last 30m --predicate 'subsystem BEGINSWITH "org.openmount"'`.
+- The extension's source is compiled with `-parse-as-library`, and a test pins the flag. Without it the appex's log handle is never initialized, because the entry point skips the code that does so, and none of the extension's lines reaches the log.
 
 ## What does not change
 
-The click path, signing, entitlements, and the one-file appex build.
+Signing, entitlements, and the one-file appex build. The click is not changed here either, and it has a defect of its own: on macOS 26.3 a click does not reach the app, with v0.8.0 as with this change, because the system discards the click's notification (its sender is sandboxed and sends a payload). The design doc's "Honest limits" has the measurement; the remedy is a separate change.
 
 ## Verification
 
-- `./scripts/test.sh`: 609 tests, 100.0% line coverage, 13 exclusion entries (45 range-lines, down from 47), no new exclusion.
-- Manual check on macOS 26.3: menu present inside a mounted drive and in `/Volumes`; the log lists the mounted drive's root.
+- `./scripts/test.sh`: 610 tests, 100.0% line coverage, 13 exclusion entries (45 range-lines, down from 47), no new exclusion.
+- Manual check on macOS 26.3, on a Mac where v0.8.0 shows no item inside two mounted drives, before and after a Finder restart: with this change the item is in the menu of files inside both drives and of a folder, it is still there after a Finder restart, and the log command shows the extension's lines and lists the mounted drives.
 
 ## Not yet verified
 
@@ -1459,8 +1461,11 @@ runs the bundle, when it suits them:
 5. Run the README command. After `Asking the app for its watched folders`
    and `Watching: /Volumes` it lists `Watching: /Volumes, /Volumes/<drive>...`
    for every mounted drive, and a right-click adds `Finder asked for a menu`.
-6. Click the item once: the log shows `Refresh clicked for <path>` and
-   `Refresh click for <path>`.
+6. Click the item once: the log shows `Refresh clicked for <path>` from the
+   extension. The app's `Refresh click for <path>` does not follow: macOS
+   discards the click's notification, because the sandboxed extension sends
+   it with a payload. That defect is older than this change (v0.8.0 sends
+   the same way) and is not fixed here; see Honest limits in the spec.
 
 If step 3 fails, stop: the design assumed Finder matches explicit drive
 roots, and this Mac is where that assumption is checked.
@@ -1508,3 +1513,39 @@ of this branch (`git archive HEAD`, no git metadata) and run:
 
 Not validated here: anything on macOS 27, and the SwiftPM build on this
 machine (see Task 6).
+
+---
+
+## 2026-12-16: the owner's Mac (macOS 26.3)
+
+The owner saw no item with the installed v0.8.0 and asked for a local test
+before anything is published. That instruction covers what the hard limits
+in section 0 forbid the executor: the fixed bundle was installed in place
+of v0.8.0 (kept as a backup bundle) and launched. The app quit and
+relaunched on request each time, with the mounts and the rclone processes
+unchanged.
+
+- v0.8.0, the control: no item inside `/Volumes/Google Drive 2`, on a file
+  and on the empty area, in a 41-hour Finder session and again after a
+  Finder restart.
+- This change: the item is inside `/Volumes/Google Drive 2` and
+  `/Volumes/Google Drive 3`, on files and on a folder.
+- This change after a Finder restart: Finder hosted the new extension
+  within a second, the app answered its request, and three minutes later
+  the item was inside a drive again.
+- Found by the test and fixed in `d41ed8b`: the extension logged nothing.
+  The appex build compiled its single source file as a program's main
+  file, whose top-level code initializes file-level constants and never
+  runs behind the `_NSExtensionMain` entry point. `-parse-as-library` and
+  a pin test (spec test 16) close it. With the rebuilt bundle installed,
+  the extension's lines are in the log: `Watching: /Volumes`, `Asking the
+  app for its watched folders`, the app's answers, and `Finder asked for
+  a menu` at each right-click.
+- Found by the test, not changed here: the click's notification is
+  discarded by the system, because the sandboxed extension sends it with
+  a payload. See Honest limits in the spec.
+- Gate with the fix: `448 + 15 + 147` tests, `Coverage: 6156/6156`,
+  `13 entries, 45/55 range-lines`.
+
+The pictures and logs of that day are not part of the repository; the
+owner has them with the report.

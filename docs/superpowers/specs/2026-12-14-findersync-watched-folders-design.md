@@ -108,7 +108,9 @@ Open questions, to be settled by evidence from macOS 27:
 - Are explicit drive roots matched on macOS 27? Expected; unverified.
 - Should `/Volumes` stay registered once explicit roots exist? It stays in
   this change. If explanation 2 is confirmed, a follow-up drops it.
-- Does a click still carry its folder path on macOS 27? See risk R3.
+- Does a click still carry its folder path on macOS 27? See risk R3. Measured on
+  macOS 26.3 on 2026-12-16: it does not, with or without this change (see Honest
+  limits).
 - Which of the two remaining explanations holds on the reporter's machine?
   The log lines this change adds answer that from his next report.
 
@@ -241,6 +243,15 @@ One command then shows the whole story on a user's machine:
 log show --last 30m --predicate 'subsystem BEGINSWITH "org.openmount"'
 ```
 
+The extension's lines need one build flag. The appex is entered through
+`_NSExtensionMain`, never through the top-level code of its single source
+file, and in a main-file build that code is what initializes a file-level
+constant. The log handle is one. `scripts/build-findersync.sh` therefore
+passes `-parse-as-library`, and a test pins the flag, because the test
+harness compiles the same file as part of a library and cannot tell the
+two builds apart. Without the flag the first build installed on a real Mac
+(2026-12-16) logged nothing from the extension.
+
 ### Tests
 
 Written first, failing, then made to pass. Data-driven cases carry the
@@ -277,6 +288,9 @@ App, in `FinderSyncBridgeTests` and `MountManagerTests`:
     production wiring end to end (`MountManagerTests`).
 15. A click with a path dispatches the refresh; without one it only logs
     (`MountManagerTests`).
+16. The build script compiles the extension's source with
+    `-parse-as-library` (`FinderSyncExtensionTests`; added 2026-12-16, see
+    Logging).
 
 Tests 8, 12, 13 and 14 use real delivery through the notification center
 with a bounded wait, the same shape as the existing click test. Tests that
@@ -327,7 +341,7 @@ machine confirm, and then tag `v0.8.1`.
 |---|---|---|---|
 | R1 | The sandboxed extension does not receive the app's notification. Apple documents no restriction on a sandboxed observer; it is unverified. | The log shows the start line and no later change. | Hand the list over through a file under a read-only home-relative exception, or let the extension list mounted volumes itself. |
 | R2 | macOS 27 does not match explicit drive roots either. | The log shows no menu request. | A Finder Service that does not depend on folder matching. |
-| R3 | On macOS 27 the click loses its path. Apple documents that a sandboxed sender must post no `userInfo`; the click relies on it arriving, which works on macOS 26.3. | The app logs a click without a path. | Carry the path through a file instead. |
+| R3 | The click loses its path. Apple documents that a sandboxed sender must post no `userInfo`; the click relies on it arriving. Measured on macOS 26.3 on 2026-12-16: the system discards that notification, so the risk is not specific to macOS 27. | The extension logs the click and the app logs none. | Carry the path as the notification's `object`, with no payload: posts of a sandboxed probe sender arrived that way on 2026-12-16. A file is the fallback behind that. |
 | R4 | A regression on macOS 26.3. | The two-right-click check fails on the pre-release. | Revert. `/Volumes` stays registered, so the old path is unchanged. |
 | R5 | The two real-delivery tests are slow or flaky on CI. | A red CI run. | A bounded wait, then a ledger entry with challenge evidence if a line stays uncovered. |
 
@@ -356,3 +370,16 @@ machine confirm, and then tag `v0.8.1`.
   applies the fixture paths the suite sends, so the menu inside drives may be
   missing until the app sends the real list again. Mount or unmount a drive
   in the app, or relaunch it, to restore it.
+- A click does not reach the app on macOS 26.3, with or without this change.
+  The click posts its folder path as `userInfo`, and the system discards a
+  distributed notification that a sandboxed process sends with a payload: at
+  the click of 2026-12-16 the extension's own record reads `attempt to post
+  distributed notification ... thwarted`, and the same notification, posted
+  by hand from outside the sandbox two minutes later, reached the app. The
+  defect is older than this change; v0.8.0 posts the same way. This change
+  leaves the click alone. The remedy is a separate change (risk R3 names
+  the measured one).
+- How fast Finder shows the menu inside a drive after a fresh registration
+  rests on one observation: three minutes after a Finder restart it was
+  there (2026-12-16). Finder's own record of the registered folders follows
+  the extension late, from seconds to minutes.
