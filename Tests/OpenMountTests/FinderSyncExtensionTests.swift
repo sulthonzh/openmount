@@ -91,6 +91,35 @@ struct FinderSyncExtensionTests {
         finderSync.refreshFolder(nil)
     }
 
+    // MARK: Build
+
+    /// scripts/build-findersync.sh compiles this one source file into
+    /// the appex, whose entry point is `_NSExtensionMain` (a linker
+    /// symbol), so the file's top-level code never runs. Without
+    /// `-parse-as-library` the compiler takes the file as that
+    /// top-level code: a file-level constant, the log handle is one,
+    /// is then initialized by code that is never reached, and the
+    /// extension logs nothing. The extension's log lines are new for
+    /// issue #110 and were first written that way: on 2026-12-16 an
+    /// installed build left no line in the log store, and a file with
+    /// a file-level constant beside one inside a type lost exactly the
+    /// first one's line. This suite cannot see the defect, because here
+    /// the file is compiled as part of a library, so the build flag is
+    /// pinned instead. The flag is matched as a line of the compiler
+    /// call, not as any mention, so a comment cannot satisfy it.
+    @Test func extensionBuildParsesItsSourceAsALibrary() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // FinderSyncExtensionTests.swift -> OpenMountTests
+            .deletingLastPathComponent()   // -> Tests
+            .deletingLastPathComponent()   // -> repo root
+        let script = try String(
+            contentsOf: repoRoot.appendingPathComponent("scripts/build-findersync.sh"),
+            encoding: .utf8
+        )
+        let lines = script.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.contains("-parse-as-library \\"))
+    }
+
     // MARK: Watched folders
 
     @Test func principalClassCanBeCreatedThroughTheObjCRuntime() {

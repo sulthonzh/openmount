@@ -10,6 +10,9 @@ import os
 /// appex's own bundle identifier (the fallback is reached only by the
 /// test harness, which runs without a bundle). Default level only:
 /// `log show` keeps default, error and fault, never info or debug.
+/// The appex is entered through `_NSExtensionMain`, not through this
+/// file's top-level code, so the build needs `-parse-as-library` or
+/// this constant is never initialized (pinned by FinderSyncExtensionTests).
 private let log = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "org.openmount.app.FinderSync",
     category: "extension"
