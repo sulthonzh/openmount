@@ -152,10 +152,12 @@ struct FinderSyncExtensionTests {
     @Test func watchedDirectoryURLsAlwaysIncludeVolumesAndSkipUnusablePaths() {
         let volumes = URL(fileURLWithPath: "/Volumes")
         let drive = URL(fileURLWithPath: "/Volumes/Drive")
+        let otherDrive = URL(fileURLWithPath: "/Volumes/Other Drive")
         #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: []) == [volumes])
         #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive"]) == [volumes, drive])
         #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive", "/Volumes/Drive"]) == [volumes, drive])
         #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["", "relative/path", "/Volumes/Drive"]) == [volumes, drive])
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive", "/Volumes/Other Drive"]) == [volumes, drive, otherDrive])
     }
 
     @Test func startRegistersTheVolumesFolder() {
