@@ -133,7 +133,7 @@ class FinderSyncExtension: FIFinderSync, @unchecked Sendable {
     /// the click never reached the app while the path travelled as
     /// `userInfo`. A string in `object` passes: measured with the same
     /// sender for a plain path and for names with accents, CJK
-    /// characters, an emoji, 1,000 characters, an embedded line break,
+    /// characters, an emoji, 1,009 characters, an embedded line break,
     /// a quote and a backslash.
     static func postRefreshNotification(path: String) {
         // Tell the main app which folder to refresh. The main app's
