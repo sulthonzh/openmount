@@ -1530,9 +1530,13 @@ unchanged.
   Finder restart.
 - This change: the item is inside `/Volumes/Google Drive 2` and
   `/Volumes/Google Drive 3`, on files and on a folder.
-- This change after a Finder restart: Finder hosted the new extension
-  within a second, the app answered its request, and three minutes later
-  the item was inside a drive again.
+- This change after a Finder restart, seen twice, each time at the
+  first probe after the restart. First fix build, before the log fix:
+  Finder restarted at 17:47, and the item was inside a drive at 17:50.
+  Build with the click change: Finder restarted at 18:51:12, hosted the
+  new extension within a second, the app answered its request and the
+  extension applied the new list eleven milliseconds after its first
+  line, and the item was inside a drive at 18:57.
 - Found by the test and fixed in `d41ed8b`: the extension logged nothing.
   The appex build compiled its single source file as a program's main
   file, whose top-level code initializes file-level constants and never

@@ -380,6 +380,8 @@ machine confirm, and then tag `v0.8.1`.
   leaves the click alone. The remedy is a separate change (risk R3 names
   the measured one).
 - How fast Finder shows the menu inside a drive after a fresh registration
-  rests on one observation: three minutes after a Finder restart it was
-  there (2026-12-16). Finder's own record of the registered folders follows
-  the extension late, from seconds to minutes.
+  rests on two observations of 2026-12-16, each made at the first probe
+  after a Finder restart: three minutes (the first fix build) and about
+  six minutes (the build with the click change). Finder's own record of
+  the registered folders follows the extension late, from seconds to
+  minutes.
