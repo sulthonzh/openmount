@@ -49,10 +49,10 @@ class FinderSyncExtension: FIFinderSync, @unchecked Sendable {
 
     /// Receives every set of URLs the extension registers.
     private let register: (Set<URL>) -> Void
-    /// The folder list last registered; nil until the first one. It is
-    /// touched on one thread only (start() runs there, and the app's
-    /// notifications are delivered on the main queue), which is what
-    /// the class's unchecked Sendable conformance relies on.
+    /// The folder list last registered; nil until the first one. Its
+    /// writes are ordered, which is what the class's unchecked Sendable
+    /// conformance relies on: start() makes the first before it adds
+    /// the observer, and every later one is a delivery on the main queue.
     private var appliedFolders: [String]?
 
     override init() {
