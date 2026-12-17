@@ -1607,6 +1607,17 @@ Whether it ships is the owner's decision. The spec's addendum of
   drive: `Refresh clicked for /Volumes/<drive>` at 19:07:44.354 from the
   extension, `Refresh click for /Volumes/<drive>` at 19:07:44.359 from
   the app, no `thwarted` line, and no `Folder refresh failed` line.
+- 2026-12-17: the owner's own click at 05:56:04, on a folder inside a
+  drive: `Refresh clicked for` from the extension, `Refresh click for`
+  from the app three milliseconds later, and at 05:56:42 `Folder refresh
+  failed for <drive>: The request timed out.` Two refreshes sent by hand
+  to the app that day (10:55:17 for the same folder, 11:06:23 for the
+  drive's root) complete the picture. While rclone re-reads a folder that
+  folder gives no listing: about 18 s for the 594-entry root at 11:06:23,
+  and past the limit at 05:56 and 10:55, after which the drive answered
+  again about five minutes later. A 22-entry root (11:09:38) showed no
+  pause. The app gives each call 30 s, and for a folder inside a drive it
+  refreshes the drive's root first, then the folder.
 - Not observed directly: the refresh itself. rclone writes nothing to its
   log for the call.
 
@@ -1634,10 +1645,11 @@ A sandboxed process may not put a `userInfo` payload on a distributed notificati
 - A sandboxed probe bundle on macOS 26.3: six posts of six arrived with a string in `object` (a plain path, and paths with accents, CJK characters, an emoji, 1,009 characters, a line break, a quote and a backslash). The same sender's post with a payload was discarded.
 - Manual check on macOS 26.3 from a real install: one click on the item, then the extension logged `Refresh clicked for <drive>` and the app logged `Refresh click for <drive>` five milliseconds later, with no discarded-post record and no failure line.
 
-## Not yet verified
+## Not yet verified, and one measured limit
 
 - macOS 27. If it strips the `object` of a sandboxed sender too, the app logs `Refresh click arrived without a folder path`. A file is the fallback behind that.
-- The refresh itself leaves no trace in rclone's log, so it was not observed directly. The app logs a failure for every failed refresh, and none was logged.
+- The refresh itself leaves no trace in rclone's log, so it was not observed directly. The app logs a failure for every failed refresh, and none was logged for the click above.
+- On 2026-12-17 three more refreshes of a drive whose root holds 594 entries reached the app: one by the owner's click on a folder inside the drive (the app logged the click three milliseconds after the extension), two sent by hand through the same notification. One blocked the drive for about 18 seconds and ended without a failure line; two ran past the app's 30 s limit, the app logged `Folder refresh failed for <drive>: The request timed out`, and the drive answered again about five minutes later. While rclone re-reads a folder, that folder gives no listing in Finder, and Finder shows no outcome either way.
 ```
 
 ### Push and open the pull request (after approval)
@@ -1653,3 +1665,13 @@ gh pr create --base main --title "fix: carry the FinderSync click's path as the 
 
 `$TMPDIR/om-issue110-click-pr-body.md` holds the approved body, byte for
 byte.
+
+### Open after this change (each is the owner's decision)
+
+- A click on a folder inside a drive waits for the drive's root first:
+  `refreshFolder` refreshes the parent, then the folder. Refreshing the
+  clicked folder first would finish most clicks sooner.
+- The limit of 30 s per call is shorter than a large drive's root needs,
+  and the drive gives no listing until rclone is done.
+- Finder shows no outcome, neither success nor failure. The app logs the
+  failure and shows it on the drive's row.

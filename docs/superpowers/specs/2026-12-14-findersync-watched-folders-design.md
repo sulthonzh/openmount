@@ -386,6 +386,13 @@ machine confirm, and then tag `v0.8.1`.
   six minutes (the build with the click change). Finder's own record of
   the registered folders follows the extension late, from seconds to
   minutes.
+- A refresh is rclone's work, and while rclone re-reads a folder that
+  folder gives no listing in Finder. The time grows with the folder:
+  measured on 2026-12-17, about 18 s for a drive root with 594 entries,
+  and no visible pause for one with 22. Twice that day the 594-entry root
+  ran past the app's limit of 30 s per call: the app logged `Folder
+  refresh failed`, and the drive answered again about five minutes later.
+  Finder shows no outcome either way. Neither change alters this.
 
 ## Addendum of 2026-12-16: the click's carriage (a change of its own)
 
