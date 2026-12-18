@@ -2,15 +2,19 @@ name: Distributed notification probe (evidence)
 
 # Evidence branch test/evidence-dnc-macos-27 only, never merged.
 #
-# Run 50331049176 settled the first question: on macOS 27.0.1 all 24
-# standalone cells were delivered and the instrumented test passed in
-# 1.5 s beside three neighbours. The macOS 27 job of run 50319911986
-# failed it only inside the full 610-test suite (43.1 s), and on macOS
-# 26 the same test needs 18.7 s in that suite against about 1 s alone.
-# This run keeps the instrumented test and runs the whole suite on
-# both images, three samples each, so the test's own lines say when
-# the mount returned, in which phase, with which error, and what each
-# observer had received.
+# Run 50342369342 (round 3) gave six samples in which every mount ended
+# mounted and the folder list was already in the test's observer when the
+# mount returned. It also caught a different failure on macOS 27.0.1: the
+# test whose only distributed hop is the app's main-queue observer waited
+# 30 s for an answer that never came. Both tests run on the main actor, so
+# one job that blocks the main thread would explain that failure and the
+# one in the macOS 27 job of run 50319911986.
+#
+# This round measures in both tests, on both images, eight samples each:
+# the pulse of the main queue, a sentinel thread with its own run loop,
+# the start and the end of every fixture cleanup, and the main thread's
+# stack (sample) whenever the queue is silent for 3 s. The job also
+# captures what distnoted logs.
 
 on:
   push:
@@ -25,40 +29,43 @@ jobs:
       matrix:
         runner: [xcode-27, macos-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@v4
       - name: System and session
         run: |
-          sw_vers
-          swift --version 2>&1 | head -n 2
+          echo "ProductVersion: $(sw_vers -productVersion)"
+          swift --version 2>&1 | head -n 1
           echo "launchd session: $(launchctl managername)"
-
-      - name: Build
-        run: swift build
-
-      # Each suite run is a sample. A red sample is the measurement, not a
-      # reason to skip the next one.
-      - name: Full suite, swift test, sample 1
-        continue-on-error: true
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/suite-1.log"
-
-      - name: Full suite, swift test, sample 2
-        continue-on-error: true
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/suite-2.log"
-
-      - name: Release build and coverage batches, sample 3
-        continue-on-error: true
+          ls -la /usr/bin/sample
+      - name: Build the tests once, so every sample runs the same binary
+        run: swift build --build-tests
+      - name: distnoted log capture
         run: |
-          ./scripts/build.sh release
-          ./scripts/test.sh 2>&1 | tee "$RUNNER_TEMP/suite-3.log"
-
-      - name: What the instrumented test reported
-        if: always()
+          log stream --predicate 'process == "distnoted"' --level info --style compact > "$RUNNER_TEMP/distnoted.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/distnoted.pid"
+      - name: Full suite, eight samples
         run: |
-          for f in "$RUNNER_TEMP"/suite-*.log; do
-            [ -f "$f" ] || continue
-            echo "=== $(basename "$f") ==="
-            grep -E 'DNC-PROBE|Test mountingPublishesThroughTheRealNotificationCenter\(\) (started|passed|failed)|Test run with' "$f"
+          for i in 1 2 3 4 5 6 7 8; do
+            echo "=== sample $i starts at $(date -u +%H:%M:%SZ) ==="
+            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|STALL-PROBE|recorded an issue' | cut -c1-1000 || true
+            echo "=== sample $i ends at $(date -u +%H:%M:%SZ) ==="
           done
+      - name: Stop the capture and show what distnoted logged
+        run: |
+          kill -INT "$(cat "$RUNNER_TEMP/distnoted.pid")" 2>/dev/null || true
+          sleep 3
+          echo "stream lines: $(wc -l < "$RUNNER_TEMP/distnoted.log")"
+          head -n 4 "$RUNNER_TEMP/distnoted.log" | cut -c1-320
+          tail -n 24 "$RUNNER_TEMP/distnoted.log" | cut -c1-320
+          echo "--- log show, last 25 minutes ---"
+          log show --last 25m --predicate 'process == "distnoted"' --info --style compact 2>&1 | tail -n 24 | cut -c1-320
+      - name: What the probes reported
+        run: python3 .omo/evidence/dnc-macos-27/analyze.py "$RUNNER_TEMP"
+      - name: The job is red when any sample failed
+        run: |
+          red=0
+          for f in "$RUNNER_TEMP"/suite-*.log; do
+            if grep -q 'recorded an issue' "$f"; then red=1; fi
+          done
+          exit "$red"

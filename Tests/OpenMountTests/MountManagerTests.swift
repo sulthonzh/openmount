@@ -2497,6 +2497,9 @@ struct MountManagerTests {
 
     @MainActor
     @Test func mountingPublishesThroughTheRealNotificationCenter() async throws {
+        // Evidence probe (branch test/evidence-dnc-macos-27 only): the pulse of
+        // the main queue is watched from here until the process ends.
+        _ = ProbeWatchdog.shared
         let fx = Fixtures()
         defer { fx.cleanup() }
         let drive = makeDrive(fx)
@@ -2504,8 +2507,9 @@ struct MountManagerTests {
         let deliveredOnMain = LockedArray<[String]>()
         let seen = LockedArray<String>()
         let center = DistributedNotificationCenter.default()
+        let name = Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification)
         let token = center.addObserver(
-            forName: Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification),
+            forName: name,
             object: nil,
             queue: nil
         ) { note in
@@ -2516,7 +2520,7 @@ struct MountManagerTests {
         }
         // Evidence probe: the same notification, observed the way every production observer is.
         let tokenMain = center.addObserver(
-            forName: Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification),
+            forName: name,
             object: nil,
             queue: .main
         ) { note in
@@ -2525,7 +2529,10 @@ struct MountManagerTests {
                 deliveredOnMain.append(folders)
             }
         }
+        // Evidence probe: a thread of its own, with a running run loop.
+        let sentinel = ProbeSentinel(name: name)
         defer {
+            sentinel.finish()
             center.removeObserver(token)
             center.removeObserver(tokenMain)
         }
@@ -2534,38 +2541,53 @@ struct MountManagerTests {
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
         let ready = Date()
-        print("DNC-PROBE ready | root \(fx.root.path) | epoch \(ready.timeIntervalSince1970)")
+        print("DNC-PROBE ready | root \(fx.root.lastPathComponent) | epoch \(ready.timeIntervalSince1970)")
 
         await manager.mount(drive)
 
         let mountReturned = Date()
         let runtime = manager.runtime(for: drive.id)
-        print("DNC-PROBE mount returned | after \(mountReturned.timeIntervalSince(ready)) s | epoch \(mountReturned.timeIntervalSince1970) | phase \(manager.phase(for: drive.id)) | lastError \(String(describing: runtime.lastError)) | pid \(String(describing: runtime.pid)) | logTail \(runtime.logTail.suffix(8)) | nil-queue lists \(delivered.snapshot()) | main-queue lists \(deliveredOnMain.snapshot()) | seen \(seen.snapshot())")
+        print("DNC-PROBE mount returned | after \(mountReturned.timeIntervalSince(ready)) s | epoch \(mountReturned.timeIntervalSince1970) | phase \(manager.phase(for: drive.id)) | lastError \(String(describing: runtime.lastError)) | pid \(String(describing: runtime.pid)) | lists so far: nil-queue \(delivered.snapshot().count), main-queue \(deliveredOnMain.snapshot().count), sentinel \(sentinel.folderLists.count)")
 
         let arrived = await waitFor(30) { delivered.snapshot().contains([drive.mountPath]) }
-        let arrivedOnMain = deliveredOnMain.snapshot().contains([drive.mountPath])
-        print("DNC-PROBE wait ended | nil-queue observer arrived \(arrived) | main-queue observer arrived \(arrivedOnMain) | phase \(manager.phase(for: drive.id)) | nil-queue lists \(delivered.snapshot()) | main-queue lists \(deliveredOnMain.snapshot()) | seen \(seen.snapshot())")
+        let waitEnded = Date()
+        let beat = ProbeWatchdog.shared.pulse(since: mountReturned)
+        let ownLists = { (lists: [[String]]) in lists.filter { $0 == [drive.mountPath] }.count }
+        print("DNC-PROBE wait ended | nil-queue observer arrived \(arrived) | own list seen: nil-queue \(ownLists(delivered.snapshot())), main-queue \(ownLists(deliveredOnMain.snapshot())), sentinel \(ownLists(sentinel.folderLists)) | notifications at the sentinel \(sentinel.received.count) | main-queue ticks during the wait \(beat.ticks), largest main-queue gap \(String(format: "%.2f", beat.largestGap)) s | wait took \(waitEnded.timeIntervalSince(mountReturned)) s | phase \(manager.phase(for: drive.id))")
         #expect(arrived)
         await manager.unmount(drive)
     }
-
     @MainActor
     @Test func theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives() async throws {
+        // Evidence probe (branch test/evidence-dnc-macos-27 only): the pulse of
+        // the main queue is watched from here until the process ends.
+        _ = ProbeWatchdog.shared
         let fx = Fixtures()
         defer { fx.cleanup() }
         let drive = makeDrive(fx)
         let published = LockedArray<[String]>()
+        // Evidence probe: every publish call, with its time and its size.
+        let publishLog = LockedArray<String>()
         let (manager, rclone, store) = makeHarness(
             fx,
             mountPath: drive.mountPath,
-            watchedFoldersPublisher: { published.append($0) }
+            watchedFoldersPublisher: { folders in
+                published.append(folders)
+                publishLog.append(String(format: "%.2f %d folder(s)", Date().timeIntervalSince1970, folders.count))
+            }
         )
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
         await manager.mount(drive)
         published.removeAll()
 
+        // Evidence probe: the request, seen by a thread of its own with a running run loop.
+        let requestSentinel = ProbeSentinel(name: Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification))
+        defer { requestSentinel.finish() }
+
         // What every copy of the extension posts when it launches.
+        let requestPosted = Date()
+        print("DNC2-PROBE request posted | epoch \(requestPosted.timeIntervalSince1970) | phase \(manager.phase(for: drive.id))")
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
             object: nil,
@@ -2575,10 +2597,14 @@ struct MountManagerTests {
 
         // Real delivery through distnoted, on the main queue.
         let answered = await waitFor(30) { published.snapshot().contains([drive.mountPath]) }
+        let waitEnded = Date()
+        let beat = ProbeWatchdog.shared.pulse(since: requestPosted)
+        let firstSeen = requestSentinel.received.first.map { String(format: "%.2f", $0.timeIntervalSince1970) } ?? "never"
+        let lastPublish = publishLog.snapshot().last ?? "none"
+        print("DNC2-PROBE wait ended | answered \(answered) | request seen by the sentinel \(requestSentinel.received.count) time(s), first at \(firstSeen) | publish calls after the request \(publishLog.snapshot().count), last \(lastPublish) | main-queue ticks during the wait \(beat.ticks), largest main-queue gap \(String(format: "%.2f", beat.largestGap)) s | wait took \(waitEnded.timeIntervalSince(requestPosted)) s | phase \(manager.phase(for: drive.id))")
         #expect(answered)
         await manager.unmount(drive)
     }
-
     @MainActor
     @Test func handleFinderSyncClickDispatchesAPathAndOnlyLogsWithoutOne() async throws {
         let fx = Fixtures()
@@ -2673,4 +2699,133 @@ struct MountManagerTests {
 private func probeRecord(_ seen: LockedArray<String>, _ observer: String, _ note: Notification) {
     let keys = note.userInfo.map { String(describing: $0.keys.map { String(describing: $0) }.sorted()) } ?? "nil"
     seen.append("\(observer) saw \(note.name.rawValue), userInfo keys \(keys)")
+}
+
+// Evidence probe (branch test/evidence-dnc-macos-27 only): the pulse of the main
+// queue for the rest of the process. Whenever the queue is silent for 3 s the
+// main thread is sampled and its frames are printed.
+final class ProbeWatchdog: @unchecked Sendable {
+    static let shared = ProbeWatchdog()
+
+    private let ticks = LockedArray<Date>()
+
+    private init() {
+        let ticks = self.ticks
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("om-dnc-probe-\(ProcessInfo.processInfo.processIdentifier)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Task.detached {
+            var sampling = false
+            while true {
+                DispatchQueue.main.async { ticks.append(Date()) }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let last = ticks.snapshot().last else { continue }
+                let silent = Date().timeIntervalSince(last)
+                if silent >= 3, !sampling {
+                    sampling = true
+                    let stamp = Int(Date().timeIntervalSince1970)
+                    let output = directory.appendingPathComponent("main-stall-\(stamp).sample.txt").path
+                    print("STALL-PROBE the main queue has been silent for \(Int(silent)) s at epoch \(stamp); sampling the main thread")
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                    process.arguments = [
+                        String(ProcessInfo.processInfo.processIdentifier), "2", "-mayDie", "-file", output,
+                    ]
+                    process.standardOutput = FileHandle.nullDevice
+                    process.standardError = FileHandle.nullDevice
+                    do {
+                        try process.run()
+                    } catch {
+                        print("STALL-PROBE the sample tool could not start: \(error)")
+                    }
+                    Task.detached {
+                        try? await Task.sleep(nanoseconds: 7_000_000_000)
+                        probePrintMainThread(from: URL(fileURLWithPath: output))
+                    }
+                }
+                if silent < 1 {
+                    sampling = false
+                }
+            }
+        }
+    }
+
+    /// Ticks since the given date, and the longest silence of the main queue in that time.
+    func pulse(since: Date) -> (ticks: Int, largestGap: TimeInterval) {
+        let window = ticks.snapshot().filter { $0 >= since }
+        var largest: TimeInterval = 0
+        for pair in zip(window, window.dropFirst()) {
+            largest = max(largest, pair.1.timeIntervalSince(pair.0))
+        }
+        return (window.count, largest)
+    }
+}
+
+// Evidence probe (branch only): prints the main thread's frames from a sample file.
+private func probePrintMainThread(from file: URL) {
+    let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    guard !text.isEmpty else {
+        print("STALL-PROBE the sample tool produced no file")
+        return
+    }
+    var frames: [String] = []
+    var inMain = false
+    for line in text.components(separatedBy: "\n") {
+        if line.contains("com.apple.main-thread") {
+            inMain = true
+            frames.append(line)
+            continue
+        }
+        if inMain {
+            if line.contains("Thread_") {
+                break
+            }
+            frames.append(line)
+        }
+    }
+    print("STALL-PROBE \(file.lastPathComponent): \(frames.count) main-thread lines")
+    for frame in frames.prefix(36) {
+        print("STALL-PROBE frame \(frame.trimmingCharacters(in: .whitespaces).prefix(180))")
+    }
+}
+
+// Evidence probe (branch only): a thread of its own, with a running run loop, that
+// observes one distributed notification, so a delivery that reached the process
+// and waits for a busy main thread is told apart from one that never arrives.
+final class ProbeSentinel: @unchecked Sendable {
+    private let notes = LockedArray<Date>()
+    private let lists = LockedArray<[String]>()
+    private let stop = LockedArray<Bool>()
+    private let ready = DispatchSemaphore(value: 0)
+
+    init(name: Notification.Name) {
+        let notes = self.notes
+        let lists = self.lists
+        let stop = self.stop
+        let ready = self.ready
+        let thread = Thread {
+            let center = DistributedNotificationCenter.default()
+            let token = center.addObserver(forName: name, object: nil, queue: nil) { note in
+                notes.append(Date())
+                if let folders = note.userInfo?[FinderSyncBridge.foldersKey] as? [String] {
+                    lists.append(folders)
+                }
+            }
+            ready.signal()
+            while stop.snapshot().isEmpty {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
+            center.removeObserver(token)
+        }
+        thread.name = "dnc-probe-sentinel"
+        thread.start()
+        ready.wait()
+    }
+
+    var received: [Date] { notes.snapshot() }
+    var folderLists: [[String]] { lists.snapshot() }
+
+    func finish() {
+        stop.append(true)
+    }
 }

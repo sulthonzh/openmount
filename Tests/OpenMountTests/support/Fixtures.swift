@@ -134,6 +134,15 @@ struct Fixtures {
     /// deletes the tree. System binaries are called by absolute path so the
     /// SystemBinaries injection cannot redirect these cleanup calls.
     func cleanup() {
+        // Evidence probe (branch test/evidence-dnc-macos-27 only): the removal is a
+        // synchronous walk of the fixture tree; record when it starts and how long it takes.
+        let probeStarted = Date()
+        let probeOnMain = Thread.isMainThread
+        print("FX-PROBE cleanup start | root \(root.lastPathComponent) | epoch \(probeStarted.timeIntervalSince1970) | main thread \(probeOnMain)")
+        defer {
+            let probeTook = Date().timeIntervalSince(probeStarted)
+            print("FX-PROBE cleanup end | root \(root.lastPathComponent) | after \(probeTook) s | main thread \(probeOnMain)")
+        }
         // Fast path: remove the tree now (the common unlocked case).
         try? FileManager.default.removeItem(at: root)
         guard killsLeakedProcessesOnCleanup else { return }
