@@ -1413,7 +1413,7 @@ Signing, entitlements, and the one-file appex build. The click is not changed he
 ## Verification
 
 - `./scripts/test.sh`: 610 tests, 100.0% line coverage, 13 exclusion entries (45 range-lines, down from 47), no new exclusion.
-- Manual check on macOS 26.3, on a Mac where v0.8.0 shows no item inside two mounted drives, before and after a Finder restart: with this change the item is in the menu of files inside both drives and of a folder, it is still there after a Finder restart, and the log command shows the extension's lines and lists the mounted drives.
+- Manual check on macOS 26.3, on a Mac where v0.8.0 shows no item inside one mounted drive, before and after a Finder restart: with this change the item is in the menu of files inside both drives and of a folder, it is still there after a Finder restart, and the log command shows the extension's lines and lists the mounted drives.
 
 ## Not yet verified
 
