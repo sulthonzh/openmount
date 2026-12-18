@@ -104,5 +104,5 @@ jobs:
         with:
           name: binaries-${{ matrix.runner }}
           path: |
-            ${{ runner.temp }}/fn-*.body.txt
+            ${{ runner.temp }}/fn-*.txt
           if-no-files-found: warn

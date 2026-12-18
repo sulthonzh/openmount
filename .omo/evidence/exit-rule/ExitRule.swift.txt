@@ -383,7 +383,7 @@ struct ExitRule {
             ) { _ in })
             Task.detached {
                 for _ in 0..<8 {
-                    DistributedNotificationCenter.default().post(name: notification, object: nil, deliverImmediately: true)
+                    DistributedNotificationCenter.default().postNotificationName(notification, object: nil, userInfo: nil, deliverImmediately: true)
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
             }
