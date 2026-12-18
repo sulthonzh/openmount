@@ -1648,11 +1648,12 @@ A sandboxed process may not put a `userInfo` payload on a distributed notificati
 - A sandboxed probe bundle on macOS 26.3: six posts of six arrived with a string in `object` (paths with accents, CJK characters, an emoji, 1,009 characters, a line break, a quote and a backslash). The same sender's post with a payload was discarded.
 - Manual check on macOS 26.3 from a real install: one click on the item, then the extension logged `Refresh clicked for <drive>` and the app logged `Refresh click for <drive>` five milliseconds later, with no discarded-post record and no failure line.
 
-## Not yet verified, and one measured limit
+## Not yet verified, one measured limit, and one risk that is not observed
 
 - macOS 27. If it strips the `object` of a sandboxed sender too, the app logs `Refresh click arrived without a folder path`. A file is the fallback behind that.
 - The refresh itself leaves no trace in rclone's log, so it was not observed directly. The app logs a failure for every failed refresh, and none was logged for the click above.
 - On 2026-12-17 three more refreshes of a drive whose root holds 594 entries reached the app: one by the owner's click on a folder inside the drive (the app logged the click three milliseconds after the extension), two sent by hand through the same notification. One blocked the drive for about 18 seconds and ended without a failure line; two ran past the app's 30 s limit, the app logged `Folder refresh failed for <drive>: The request timed out`, and the drive answered again about five minutes later. While rclone re-reads a folder, that folder gives no listing in Finder, and Finder shows no outcome either way.
+- A risk that is not observed: a click that arrives while its drive gives no answer can block the app's main thread, because the click handler matches the clicked path against the drives there and the match resolves the path. Matching inside the detached task is left to a follow-up.
 ```
 
 ### Push and open the pull request (after approval)
@@ -1671,6 +1672,14 @@ byte.
 
 ### Open after this change (each is the owner's decision)
 
+- A click that arrives while its drive gives no answer can block the
+  app's main thread: `handleFinderSyncRefresh` matches the clicked path
+  against the drives on the main actor, and the match resolves the path.
+  `FinderSyncBridge` keeps path resolution off the main actor for this
+  reason. Not observed: no click during a block is on record, but on
+  2026-12-17, after two failed refreshes, `ls` on that drive gave no
+  answer within 20 s. The smallest correction matches inside the
+  detached task and starts the refresh from there.
 - A click on a folder inside an NFS drive waits for its parent first:
   `refreshFolder` refreshes the parent, then the folder. Refreshing the
   clicked folder first would finish most clicks sooner.
