@@ -1,15 +1,27 @@
 import AppKit
 import Foundation
+@_spi(ExperimentalCustomExecutors) import _Concurrency
 
-// What keeps a process whose main function is async alive on this system?
+// What ends a process whose main function is async, and what keeps it alive?
 // Evidence program of branch test/evidence-exit-rule; never merges.
 //
 // One process per case. The case arms something on the main actor, then the main
-// function waits three seconds for a queue of its own, with nothing else to do on
-// the main actor. A process that is still there prints SURVIVED. A process that the
-// system ended prints nothing more and leaves with status 0.
+// function waits three seconds for a queue of its own. A process that is still
+// there prints SURVIVED. A process that ends prints its exit stack and leaves
+// with status 0.
+//
+// The rule this program measures, from the sources of the Swift runtime at
+// swift-6.3.3-RELEASE: the async main entry calls drainMainQueue, which runs
+// MainActor.executor.run() and then ends the process with _exit(0). On Apple
+// platforms the main executor is CFMainExecutor whenever CoreFoundation is
+// loaded, and its run() is CFRunLoopRun(). So the process ends the moment the
+// main run loop returns, and a base run loop on the main thread returns before
+// its timeout only when it is stopped: CFRunLoopStop, or the per-mode
+// _CFRunLoopStopMode.
 
 var kept: [Any] = []
+var quietDelay: useconds_t = 3_000_000
+var quietResume: (() -> Void)?
 
 func note(_ text: String) {
     let stamp = String(format: "%.3f", Date().timeIntervalSince1970)
@@ -17,16 +29,102 @@ func note(_ text: String) {
     fflush(stdout)
 }
 
+// The exit hook: the stack of the thread that calls exit(), innermost frame first.
+func armExitNote() {
+    atexit {
+        let stamp = String(format: "%.3f", Date().timeIntervalSince1970)
+        print("epoch \(stamp) EXIT-PROBE the process is leaving through exit(); stack of the exiting thread, innermost frame first:")
+        for line in Thread.callStackSymbols.prefix(14) {
+            print("   " + line)
+        }
+        fflush(stdout)
+    }
+}
+
+// The guard: when the main run loop returns with no run loop of the main thread
+// left under it, run it again.
+enum MainRunLoopKeeper {
+    static var depth = 0
+    static var entries = 0
+
+    static func install() {
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFOptionFlags(kCFRunLoopAllActivities.rawValue), true, 0
+        ) { _, activity in
+            switch activity {
+            case .entry:
+                depth += 1
+            case .exit:
+                depth -= 1
+                if depth == 0 {
+                    entries += 1
+                    note("keeper: the main run loop returned with nothing under it; running it again (entry \(entries))")
+                    CFRunLoopRun()
+                }
+            default:
+                break
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+}
+
+final class CancelTerminationDelegate: NSObject, NSApplicationDelegate {
+    var calls = 0
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        calls += 1
+        return .terminateCancel
+    }
+}
+
+// A waker that leaves nothing pending on any dispatch queue: a thread made with
+// pthread, which sleeps and then calls the closure.
+let quietWakerBody: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = { _ in
+    usleep(quietDelay)
+    quietResume?()
+    return nil
+}
+
+func wakeQuietly(_ resume: @escaping () -> Void) {
+    quietResume = resume
+    var thread: pthread_t?
+    let made = pthread_create(&thread, nil, quietWakerBody, nil)
+    if made == 0, let thread = thread {
+        pthread_detach(thread)
+    } else {
+        note("the quiet waker could not be made (\(made)); falling back to a queue")
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3, execute: resume)
+    }
+}
+
+func stopModeOfMainRunLoop() {
+    // The per-mode stop: a private entry point of CoreFoundation, looked up by name.
+    typealias StopMode = @convention(c) (CFRunLoop?, CFString?) -> Void
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_CFRunLoopStopMode") else {
+        note("_CFRunLoopStopMode was not found")
+        return
+    }
+    let stopMode = unsafeBitCast(symbol, to: StopMode.self)
+    stopMode(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+}
+
 @main
 struct ExitRule {
     static func main() async {
         let name = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "idle"
+        armExitNote()
         let started = Date()
         await arm(name)
         note("case \(name): armed; main thread \(Thread.isMainThread); pid \(ProcessInfo.processInfo.processIdentifier)")
+        note("the main executor is \(String(reflecting: type(of: MainActor.executor)))")
+        let quiet = name.hasPrefix("all-quiet") || name == "runloop-spin-then-quiet"
         let woke = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
-                done.resume(returning: true)
+            if quiet {
+                wakeQuietly { done.resume(returning: true) }
+            } else {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
+                    done.resume(returning: true)
+                }
             }
         }
         let seconds = String(format: "%.2f", Date().timeIntervalSince(started))
@@ -141,6 +239,160 @@ struct ExitRule {
             }
             Task { @MainActor in
                 while true { try? await Task.sleep(nanoseconds: 200_000_000) }
+            }
+        case "all-quiet", "runloop-spin-then-quiet":
+            // Nothing pending on any dispatch queue while the main function waits.
+            if name == "runloop-spin-then-quiet" {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            }
+        case "all-quiet-with-main-sleep":
+            Task { @MainActor in
+                while true { try? await Task.sleep(nanoseconds: 250_000_000) }
+            }
+        case "all-quiet-with-global-timer":
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 60) {}
+        case "all-quiet-with-process":
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["10"]
+            process.terminationHandler = { _ in }
+            try? process.run()
+            kept.append(process)
+
+        // ---- the stop of the main run loop, from each kind of caller ----
+
+        case "cf-stop-from-main-job":
+            // A block of the main queue stops the main run loop: the stop is for the base run loop.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { CFRunLoopStop(CFRunLoopGetMain()) }
+        case "cf-stop-from-detached":
+            // The same stop, sent from a task that runs off the main actor.
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        case "cf-stop-mode-from-detached":
+            // The per-mode stop, the one that stays set across nested run loops.
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                stopModeOfMainRunLoop()
+            }
+        case "cf-stop-while-nested":
+            // The same stop, sent while a nested run loop of the main thread is the innermost one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                note("case \(name): the nested run loop returned")
+            }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        case "cf-stop-just-after-nested":
+            // The stop sent at the moment a nested run loop of 0.5 s ends.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                note("case \(name): the nested run loop returned")
+            }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        case "cf-stop-with-keeper":
+            // The first stop, with the guard installed.
+            MainRunLoopKeeper.install()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { CFRunLoopStop(CFRunLoopGetMain()) }
+        case "cf-stop-twice-with-keeper":
+            MainRunLoopKeeper.install()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { CFRunLoopStop(CFRunLoopGetMain()) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { CFRunLoopStop(CFRunLoopGetMain()) }
+
+        // ---- what the suite asks of AppKit ----
+
+        case "nsapp-stop":
+            _ = NSApplication.shared
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                NSApplication.shared.stop(nil)
+                note("case \(name): stop returned")
+            }
+        case "nsapp-terminate-cancelled":
+            _ = NSApplication.shared
+            let delegate = CancelTerminationDelegate()
+            kept.append(delegate)
+            NSApplication.shared.delegate = delegate
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                NSApplication.shared.terminate(nil)
+                note("case \(name): terminate returned; the delegate was asked \(delegate.calls) time")
+            }
+        case "nsapp-terminate-cancelled-nested":
+            _ = NSApplication.shared
+            let delegate = CancelTerminationDelegate()
+            kept.append(delegate)
+            NSApplication.shared.delegate = delegate
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                NSApplication.shared.terminate(nil)
+                note("case \(name): terminate returned; the delegate was asked \(delegate.calls) time")
+            }
+            for offset in [1.4, 1.7, 2.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + offset) {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                }
+            }
+        case "about-panel":
+            _ = NSApplication.shared
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NSApplication.shared.orderFrontStandardAboutPanel(nil)
+                note("case \(name): the about panel was ordered front")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            }
+        case "popover-show-close":
+            _ = NSApplication.shared
+            let item = NSStatusBar.system.statusItem(withLength: 24)
+            kept.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let popover = NSPopover()
+                kept.append(popover)
+                popover.contentViewController = NSViewController()
+                popover.show(relativeTo: item.button.bounds, of: item.button, preferredEdge: .minY)
+                note("case \(name): the popover was shown")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    popover.close()
+                    note("case \(name): the popover was closed")
+                }
+            }
+        case "statusbar-add-remove":
+            _ = NSApplication.shared
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                for _ in 0..<5 {
+                    let item = NSStatusBar.system.statusItem(withLength: 20)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    NSStatusBar.system.removeStatusItem(item)
+                }
+                note("case \(name): five status items were added and removed")
+            }
+        case "dnc-post-with-main-observer":
+            kept.append(DistributedNotificationCenter.default().addObserver(
+                forName: notification, object: nil, queue: .main
+            ) { _ in })
+            Task.detached {
+                for _ in 0..<8 {
+                    DistributedNotificationCenter.default().post(name: notification, object: nil, deliverImmediately: true)
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+            }
+        case "menu-popup":
+            // The interaction the suite leaves excluded: a menu of a status item is opened.
+            _ = NSApplication.shared
+            let item = NSStatusBar.system.statusItem(withLength: 24)
+            kept.append(item)
+            let menu = NSMenu()
+            let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            quit.target = NSApplication.shared
+            menu.addItem(quit)
+            item.menu = menu
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                item.button.performClick(nil)
+                note("case \(name): performClick returned")
             }
         default:
             note("case \(name): unknown")

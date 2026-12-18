@@ -6,17 +6,24 @@ name: Exit rule of an async main process (evidence)
 # test change of pull request #124 end with no result line and no error from anyone,
 # 9 of 50 in round 9, against 0 of 50 for the control. The exit hook shows each one
 # leaving through exit() with status 0 from the main thread, under the call that
-# drains the main actor (swift_task_asyncMainDrainQueue). Since Swift 6.2 that drain
-# is MainActor.executor.run(), which on Darwin is dispatch_main().
+# drains the main actor (swift_task_asyncMainDrainQueue).
 #
-# This job measures the rule instead of inferring it. One small program, one process
+# The rule, from the sources of the runtime at swift-6.3.3-RELEASE: that drain is
+# MainActor.executor.run() followed by _exit(0); on Apple platforms the main
+# executor is CFMainExecutor whenever CoreFoundation is loaded, and its run() is
+# CFRunLoopRun(). So the process ends the moment the main run loop returns, and a
+# base run loop on the main thread returns before its timeout only when it is
+# stopped. The first matrix (run 50406263595) showed that an idle main actor does
+# not end the process: all 19 cases survived on both images.
+#
+# This job measures the stop instead of inferring it. One small program, one process
 # per case: each case arms one thing on the main actor, then the main function waits
 # three seconds for a queue of its own. A process that is still there prints
-# SURVIVED. The cases are the things the test suite has on its main actor: a poll,
-# posted blocks, observers of distributed notifications, a run-loop timer, a
-# dispatch timer, AppKit's application object, a turn of the main run loop, a child
-# process, and the shape of a sample that ends without a result. The job also prints
-# the drain and dispatch_main as the system ships them.
+# SURVIVED; one that ends prints its exit stack. The cases are a stop of the main
+# run loop from each kind of caller, the interactions with AppKit that the suite
+# has, a guard that runs the loop again when it returns, and the things the suite
+# has on its main actor. The job also prints the code of the path as the system
+# ships it, and tries the debugger in the two ways the trace of the suite needs.
 
 on:
   push:
@@ -61,6 +68,8 @@ jobs:
         run: bash .omo/evidence/exit-rule/run-matrix.sh
       - name: The drain and dispatch_main as the system ships them
         run: bash .omo/evidence/exit-rule/disasm.sh 70
+      - name: Can the debugger watch the stop in this runner?
+        run: bash .omo/evidence/exit-rule/lldb-check.sh
       - name: Upload the case logs and the disassembly
         if: always()
         uses: actions/upload-artifact@v4
@@ -69,6 +78,8 @@ jobs:
           path: |
             ${{ runner.temp }}/case-*.log
             ${{ runner.temp }}/disasm-*.txt
+            ${{ runner.temp }}/lldb-*.log
+            ${{ runner.temp }}/attach-target.log
           if-no-files-found: warn
 
   binaries:
@@ -85,7 +96,7 @@ jobs:
       - name: System
         run: |
           echo "ProductVersion: $(sw_vers -productVersion) | build $(sw_vers -buildVersion)"
-      - name: The drain, the code before swift_createDefaultExecutorsOnce, and libdispatch's main queue drain, both slices
+      - name: The drain, the exit, the bridge, the run() of both main executors, and libdispatch's main queue drain
         run: bash .omo/evidence/exit-rule/disasm2.sh
       - name: Upload the disassembly
         if: always()
@@ -93,9 +104,5 @@ jobs:
         with:
           name: binaries-${{ matrix.runner }}
           path: |
-            ${{ runner.temp }}/impl-*.txt
-            ${{ runner.temp }}/before-create-*.txt
-            ${{ runner.temp }}/drain.txt
-            ${{ runner.temp }}/from-impl-*.txt
-            ${{ runner.temp }}/from-create-*.txt
+            ${{ runner.temp }}/fn-*.body.txt
           if-no-files-found: warn
