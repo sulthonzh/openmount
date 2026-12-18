@@ -20,6 +20,7 @@ struct Fixtures {
     var killsLeakedProcessesOnCleanup = false
 
     init() {
+        ExitProbe.arm()
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("om-tests-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -164,4 +165,39 @@ struct Fixtures {
         try? process.run()
     }
 
+}
+
+
+/// Evidence probe (branch test/evidence-dnc-macos-27 only). Some samples of the suite
+/// end with no result line and no error from anyone. When the process leaves through
+/// exit(), this writes the stack of the exiting thread, innermost frame first, to
+/// standard error and to the file named by OM_EXIT_PROBE_LOG. A process killed by a
+/// signal never reaches it. The first fixture of the process arms it, once: a static
+/// constant of Swift runs its initializer the first time it is read, on one thread.
+enum ExitProbe {
+    private static let armed: Void = {
+        let registered = atexit { () -> Void in
+            let when = Date().timeIntervalSince1970
+            let stack = Thread.callStackSymbols.joined(separator: "\n")
+            let text = "EXIT-PROBE the process is leaving through exit() at epoch \(when); pid \(ProcessInfo.processInfo.processIdentifier); stack of the exiting thread, innermost frame first:\n"
+                + stack + "\nEXIT-PROBE end\n"
+            let data = Data(text.utf8)
+            try? FileHandle.standardError.write(contentsOf: data)
+            if let path = ProcessInfo.processInfo.environment["OM_EXIT_PROBE_LOG"] {
+                let url = URL(fileURLWithPath: path)
+                if let handle = try? FileHandle(forWritingTo: url) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: data)
+                    try? handle.close()
+                } else {
+                    try? data.write(to: url)
+                }
+            }
+        }
+        _ = registered
+    }()
+
+    static func arm() {
+        _ = armed
+    }
 }
