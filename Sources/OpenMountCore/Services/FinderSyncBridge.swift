@@ -11,6 +11,9 @@ import Foundation
 /// FinderSyncExtension.swift, which cannot import this file (the appex
 /// is built from that one file alone), so the names below are
 /// duplicated there and held equal by pin tests.
+/// The click travels the other way, from the sandboxed extension: its
+/// path is the notification's `object`, because a sandboxed sender may
+/// not post a `userInfo` payload (MountManager.observeFinderSyncRefresh).
 enum FinderSyncBridge {
     /// Carries the folders to watch: `userInfo[foldersKey]` is an
     /// array of absolute paths, the mount path of every mounted drive.

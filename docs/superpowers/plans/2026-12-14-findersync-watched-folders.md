@@ -1547,9 +1547,147 @@ unchanged.
   a menu` at each right-click.
 - Found by the test, not changed here: the click's notification is
   discarded by the system, because the sandboxed extension sends it with
-  a payload. See Honest limits in the spec.
+  a payload. See Honest limits in the spec. The follow-up at the end of
+  this plan is the remedy.
 - Gate with the fix: `448 + 15 + 147` tests, `Coverage: 6156/6156`,
   `13 entries, 45/55 range-lines`.
 
 The pictures and logs of that day are not part of the repository; the
 owner has them with the report.
+
+---
+
+## Follow-up of 2026-12-16: the click's carriage (a change of its own)
+
+The test on the owner's Mac showed that a click does not reach the app,
+with v0.8.0 as with this change (the spec's Honest limits). The remedy is
+prepared as a change of its own on top of this branch
+(`fix/findersync-click-path`): one commit for the code and its tests, and
+commits for its part of the documents, so that it can ship or stay
+behind on its own. This branch is complete without it.
+Whether it ships is the owner's decision. The spec's addendum of
+2026-12-16 is its design.
+
+### What it changes
+
+- `FinderSyncExtension.postRefreshNotification`: the clicked path is the
+  notification's `object`, and `userInfo` is nil.
+- `MountManager`: the observer passes `notification.object as? String`;
+  `handleFinderSyncClick(_:)` takes a `String?`.
+- Comments on both sides, and the exclusion ledger: the range of the
+  extension's action moves from `121-122` to `122-123`, because the
+  comment above it grew by one line. No new entry, and the count stays
+  `13 entries, 45/55 range-lines`.
+
+### How it was made
+
+- 17:42, the measurement on an installed build of this branch: the
+  extension logged the click, the app logged nothing, and the system's
+  record for the extension read `thwarted`. A sandboxed probe bundle then
+  showed which posts pass (the spec's addendum).
+- 18:24:02, red: the click test required the path in `object` and no
+  payload, and failed on both while the extension still sent the payload.
+- 18:27:56, red again, a compile error: the app's half had changed the
+  handler's argument, and the no-path test still passed a dictionary.
+- 18:29:53, green, with both halves.
+- 18:35:32, the gate on the stacked tip: `448 + 15 + 147` tests,
+  `Coverage: 6156/6156`, `13 entries, 45/55 range-lines`. The first run
+  was red for the ledger range above, one line off.
+
+### Checked on the owner's Mac, macOS 26.3
+
+- The built app with this change installed (appex `9fe366eecadd4e2f`);
+  the app quit and relaunched on request, with the mounts and the rclone
+  processes unchanged.
+- Before a Finder restart: the item is in the menu of a file inside each
+  of two drives, and the extension logs a menu request for each
+  right-click. After the restart: Finder hosts a new extension copy, and
+  eleven milliseconds pass from its first line to the app's answer and
+  the extension's new list.
+- 19:07:44, one real click on the item, in the menu of a file inside a
+  drive: `Refresh clicked for /Volumes/<drive>` at 19:07:44.354 from the
+  extension, `Refresh click for /Volumes/<drive>` at 19:07:44.359 from
+  the app, no `thwarted` line, and no `Folder refresh failed` line.
+- 2026-12-17: the owner's own click at 05:56:04, on a folder inside a
+  drive: `Refresh clicked for` from the extension, `Refresh click for`
+  from the app three milliseconds later, and at 05:56:42 `Folder refresh
+  failed for <drive>: The request timed out.` Two refreshes sent by hand
+  to the app that day (10:55:17 for the same folder, 11:06:23 for the
+  drive's root) complete the picture. While rclone re-reads a folder that
+  folder gives no listing: about 18 s for the 594-entry root at 11:06:23,
+  and past the limit at 05:56 and 10:55, after which the drive answered
+  again about five minutes later. A 22-entry root (11:09:38) showed no
+  pause. The app gives each call 30 s, and for a folder inside an NFS drive
+  it refreshes the folder's parent first (the drive's root for a folder
+  directly inside it),
+  then the folder.
+- Not observed directly: the refresh itself. rclone writes nothing to its
+  log for the call.
+
+### Pull request text (nothing is pushed before the owner approves it)
+
+Title: `fix: carry the FinderSync click's path as the notification's object`
+
+Body:
+
+```markdown
+Makes a click on "Refresh with OpenMount" reach the app, on macOS versions that discard a distributed notification that a sandboxed process sends with a payload (macOS 26.3 measured). Found while testing #110 locally.
+
+## What changes
+
+- The FinderSync extension sends the clicked folder's path as the notification's `object`, with no payload. The app reads the path from there.
+
+## Why
+
+A sandboxed process may not put a `userInfo` payload on a distributed notification. macOS 26.3 discards the whole notification when it tries and logs `attempt to post distributed notification ... thwarted by sandboxing`. The extension is sandboxed and sent the path as `userInfo`, so on macOS 26.3 a click did not reach the app from a real install, with v0.7.0 and v0.8.0 as with the watched-folders fix. The test suite could not catch it: its harness is not sandboxed, so the payload was delivered there.
+
+## Verification
+
+- The click test listens at the real notification center and now asserts the path in `object` and `userInfo` nil. The no-path test covers what a release that strips the `object` would deliver.
+- `./scripts/test.sh`: 610 tests, 100.0% line coverage, 13 exclusion entries (45 range-lines), no new exclusion.
+- A sandboxed probe bundle on macOS 26.3: six posts of six arrived with a string in `object` (paths with accents, CJK characters, an emoji, 1,009 characters, a line break, a quote and a backslash). The same sender's post with a payload was discarded.
+- Manual check on macOS 26.3 from a real install: one click on the item, then the extension logged `Refresh clicked for <drive>` and the app logged `Refresh click for <drive>` five milliseconds later, with no discarded-post record and no failure line.
+
+## Not yet verified, one measured limit, and one risk that is not observed
+
+- macOS 27. If it strips the `object` of a sandboxed sender too, the app logs `Refresh click arrived without a folder path`. A file is the fallback behind that.
+- The refresh itself leaves no trace in rclone's log, so it was not observed directly. The app logs a failure for every failed refresh, and none was logged for the click above.
+- On 2026-12-17 three more refreshes of a drive whose root holds 594 entries reached the app: one by the owner's click on a folder inside the drive (the app logged the click three milliseconds after the extension), two sent by hand through the same notification. One blocked the drive for about 18 seconds and ended without a failure line; two ran past the app's 30 s limit, the app logged `Folder refresh failed for <drive>: The request timed out`, and the drive answered again about five minutes later. While rclone re-reads a folder, that folder gives no listing in Finder, and Finder shows no outcome either way.
+- A risk that is not observed: a click can block the app's main thread while a mount gives no answer, because the click handler matches the clicked path against the drives there, and the match resolves the clicked path and the mount path of every configured drive. Matching inside the detached task is left to a follow-up.
+```
+
+### Push and open the pull request (after approval)
+
+After the watched-folders pull request has merged, put these commits on
+the new `main` (`git rebase --onto origin/main
+fix/findersync-watched-folders`), run `./scripts/test.sh` again, then:
+
+```bash
+git push -u origin fix/findersync-click-path
+gh pr create --base main --title "fix: carry the FinderSync click's path as the notification's object" --body-file "$TMPDIR/om-issue110-click-pr-body.md"
+```
+
+`$TMPDIR/om-issue110-click-pr-body.md` holds the approved body, byte for
+byte.
+
+### Open after this change (each is the owner's decision)
+
+- A click can block the app's main thread while a mount gives no
+  answer: `handleFinderSyncRefresh` matches the clicked path against the
+  drives on the main actor, and the match resolves the clicked path and
+  the mount path of every configured drive. `FinderSyncBridge` keeps
+  path resolution off the main actor for this reason. Not observed: no
+  click during a block is on record. On 2026-12-17, after each of the
+  two failed refreshes of the 594-entry drive, a listing gave no answer:
+  `ls` on its root and on one folder within 20 s after the first, the
+  folder within 10 s after the second. The smallest correction matches
+  inside the detached task and starts the refresh from there.
+- A click on a folder inside an NFS drive waits for its parent first:
+  `refreshFolder` refreshes the parent, then the folder. Refreshing the
+  clicked folder first would finish most clicks sooner.
+- The limit of 30 s per call: a refresh of a folder inside the 594-entry
+  drive ran past it twice on 2026-12-17, and the log does not say which of
+  the two calls ran out; the one root refresh that was timed took about
+  18 s. The drive gives no listing until rclone is done.
+- Finder shows no outcome, neither success nor failure. The app logs the
+  failure and shows it on the drive's row.

@@ -2590,14 +2590,13 @@ struct MountManagerTests {
         await manager.mount(drive)
         #expect(manager.phase(for: drive.id) == .mounted)
 
-        // No payload, and a payload whose path is not a string: both
-        // only log, nothing is refreshed.
+        // No path only logs; nothing is refreshed. A path that is not a
+        // string is the same case now: the observer passes `object as? String`.
         manager.handleFinderSyncClick(nil)
-        manager.handleFinderSyncClick(["path": 7])
         try? await Task.sleep(nanoseconds: 300_000_000)
         #expect(refreshHits.snapshot().isEmpty)
 
-        manager.handleFinderSyncClick(["path": clicksPath])
+        manager.handleFinderSyncClick(clicksPath)
         let dispatched = await waitFor(30) { !refreshHits.snapshot().isEmpty }
         #expect(dispatched)
 
