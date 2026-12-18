@@ -474,11 +474,11 @@ no `thwarted` line for the extension, and no
   symptom is explicit: the extension logs `Refresh clicked for <path>` and
   the app logs `Refresh click arrived without a folder path`. A file in a
   place both processes can reach is the fallback behind that.
-- With the menu fix alone a sandboxed process could not make the app
-  refresh a folder, because its post could not carry the path. It can
-  now, and the effect is the same as for an unsandboxed process: a
-  refresh of a folder inside a mounted drive or of its root, which can
-  stall that drive while it runs.
+- On macOS 26.3, with the menu fix alone a sandboxed process could not
+  make the app refresh a folder, because its post could not carry the
+  path. It can now, and the effect is the same as for an unsandboxed
+  process: a refresh of a folder inside a mounted drive or of its root,
+  which can stall that drive while it runs.
 - A click that arrives while its drive gives no answer can block the
   app's main thread: `handleFinderSyncRefresh` matches the clicked path
   against the drives on the main actor, and the match resolves the path,
