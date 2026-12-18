@@ -1,0 +1,49 @@
+name: Distributed notification probe (evidence)
+
+# Evidence branch test/evidence-dnc-macos-27 only, never merged. It measures
+# which observer registrations receive a distributed notification on each
+# macOS runner image, standalone and inside the test harness. The macOS 27
+# job of run 50319911986 failed
+# MountManagerTests.mountingPublishesThroughTheRealNotificationCenter on
+# 2026-12-18: its observer is registered with queue nil, and it did not
+# receive the folders the mount published, while every observer registered
+# with queue .main was served. One run of this workflow shows which cell
+# differs.
+
+on:
+  push:
+    branches: [test/evidence-dnc-macos-27]
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System and session
+        run: |
+          sw_vers
+          swift --version 2>&1 | head -n 2
+          echo "launchd session: $(launchctl managername)"
+          id
+          pgrep -lx distnoted || echo "distnoted: not running"
+
+      - name: Standalone probe
+        run: |
+          swiftc -swift-version 5 .github/probe/dnc-probe.swift -o "$RUNNER_TEMP/dnc-probe"
+          "$RUNNER_TEMP/dnc-probe"
+
+      # Expected to be red on macOS 27 until the cause is known: the
+      # instrumented test on this branch prints one DNC-PROBE line that
+      # says which of its two observers was served.
+      - name: In the test harness
+        run: |
+          swift build
+          swift test --filter 'mountingPublishesThroughTheRealNotificationCenter|theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives|postCarriesTheFolderListThroughTheNotificationCenter|watchedFoldersPostedByTheAppAreRegistered'

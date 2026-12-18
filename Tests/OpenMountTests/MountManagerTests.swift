@@ -2501,16 +2501,34 @@ struct MountManagerTests {
         defer { fx.cleanup() }
         let drive = makeDrive(fx)
         let delivered = LockedArray<[String]>()
-        let token = DistributedNotificationCenter.default().addObserver(
+        let deliveredOnMain = LockedArray<[String]>()
+        let seen = LockedArray<String>()
+        let center = DistributedNotificationCenter.default()
+        let token = center.addObserver(
             forName: Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification),
             object: nil,
             queue: nil
         ) { note in
+            probeRecord(seen, "nil-queue observer", note)
             if let folders = note.userInfo?[FinderSyncBridge.foldersKey] as? [String] {
                 delivered.append(folders)
             }
         }
-        defer { DistributedNotificationCenter.default().removeObserver(token) }
+        // Evidence probe: the same notification, observed the way every production observer is.
+        let tokenMain = center.addObserver(
+            forName: Notification.Name(rawValue: FinderSyncBridge.watchedFoldersNotification),
+            object: nil,
+            queue: .main
+        ) { note in
+            probeRecord(seen, "main-queue observer", note)
+            if let folders = note.userInfo?[FinderSyncBridge.foldersKey] as? [String] {
+                deliveredOnMain.append(folders)
+            }
+        }
+        defer {
+            center.removeObserver(token)
+            center.removeObserver(tokenMain)
+        }
         // No publisher injected: this is the production wiring.
         let (manager, rclone, store) = makeHarness(fx, mountPath: drive.mountPath)
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
@@ -2519,6 +2537,8 @@ struct MountManagerTests {
         await manager.mount(drive)
 
         let arrived = await waitFor(30) { delivered.snapshot().contains([drive.mountPath]) }
+        let arrivedOnMain = deliveredOnMain.snapshot().contains([drive.mountPath])
+        print("DNC-PROBE mount path \(drive.mountPath) | phase \(manager.phase(for: drive.id)) | nil-queue observer arrived \(arrived) | main-queue observer arrived \(arrivedOnMain) | seen \(seen.snapshot())")
         #expect(arrived)
         await manager.unmount(drive)
     }
@@ -2640,4 +2660,11 @@ struct MountManagerTests {
         await manager.unmount(drive1)
         await manager.unmount(drive2)
     }
+}
+
+// Evidence probe (branch test/evidence-dnc-macos-27 only): records what an
+// observer received, so a run that fails shows which observers were served.
+private func probeRecord(_ seen: LockedArray<String>, _ observer: String, _ note: Notification) {
+    let keys = note.userInfo.map { String(describing: $0.keys.map { String(describing: $0) }.sorted()) } ?? "nil"
+    seen.append("\(observer) saw \(note.name.rawValue), userInfo keys \(keys)")
 }
