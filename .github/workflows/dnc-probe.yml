@@ -12,10 +12,19 @@ name: Distributed notification probe (evidence)
 # tests wait for while its own 3,200 burst posts were all delivered.
 # macOS 26 lost nothing.
 #
-# This round runs the suite 30 times on macOS 27 with the two tests
-# changed: a helper posts the notification again while it goes unanswered,
-# and lines with REAL-CENTER-PROBE say which attempt delivered. The job is
-# red when any sample fails.
+# Round 6 (commit a598a12, run 50364540883) ran the suite 30 times on
+# macOS 27 with a probe variant of the two tests, changed to post again
+# while a post went unanswered: 30 of 30 green, in 5 samples only because
+# the request was posted again (answered 0.1 s after the second post). On
+# macOS 26 two samples were green, one ended after 14 s without a result
+# line, and two failed in other tests, each already failing before the
+# second post of the request.
+#
+# This round runs the two tests as the pull request carries them, without
+# probe lines inside them: while the list goes unanswered, the drive is
+# mounted again or the start-up request is posted again, four attempts at
+# most, five seconds apart. Every sample log is kept as an artifact, and
+# the job is red when a sample fails or prints no result.
 
 on:
   push:
@@ -32,7 +41,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System and session
         run: |
           echo "ProductVersion: $(sw_vers -productVersion)"
@@ -50,11 +59,15 @@ jobs:
           echo $! > "$RUNNER_TEMP/distnoted.pid"
       - name: Full suite samples
         env:
-          SAMPLES: ${{ matrix.runner == 'xcode-27' && '30' || '5' }}
+          SAMPLES: ${{ matrix.runner == 'xcode-27' && '30' || '10' }}
         run: |
           for i in $(seq 1 "$SAMPLES"); do
             echo "=== sample $i starts at $(date -u +%H:%M:%SZ) ==="
-            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|REAL-CENTER-PROBE|recorded an issue' | cut -c1-1000 || true
+            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|recorded an issue|Test (mountingPublishesThroughTheRealNotificationCenter|theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives)\(\) (passed|failed) after' | cut -c1-1000 || true
+            if ! grep -q 'Test run with' "$RUNNER_TEMP/suite-$i.log"; then
+              echo "=== sample $i printed no result; its last 40 lines ==="
+              tail -n 40 "$RUNNER_TEMP/suite-$i.log"
+            fi
             echo "=== sample $i ends at $(date -u +%H:%M:%SZ) ==="
           done
       - name: Stop the capture
@@ -62,12 +75,23 @@ jobs:
           kill -INT "$(cat "$RUNNER_TEMP/distnoted.pid")" 2>/dev/null || true
           sleep 3
           echo "distnoted capture: $(wc -l < "$RUNNER_TEMP/distnoted.log") lines"
+      - name: Every sample log, kept as an artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: suite-logs-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/suite-*.log
+            ${{ runner.temp }}/alone.log
+            ${{ runner.temp }}/distnoted.log
+          retention-days: 14
       - name: What the probes reported
         run: python3 .omo/evidence/dnc-macos-27/analyze.py "$RUNNER_TEMP"
-      - name: The job is red when any sample failed
+      - name: The job is red when a sample failed or printed no result
         run: |
           red=0
           for f in "$RUNNER_TEMP"/suite-*.log; do
             if grep -q 'recorded an issue' "$f"; then red=1; fi
+            if ! grep -q 'Test run with' "$f"; then echo "no result line in $(basename "$f")"; red=1; fi
           done
           exit "$red"
