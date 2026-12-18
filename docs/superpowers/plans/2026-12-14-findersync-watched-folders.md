@@ -1671,7 +1671,9 @@ byte.
 - A click on a folder inside a drive waits for the drive's root first:
   `refreshFolder` refreshes the parent, then the folder. Refreshing the
   clicked folder first would finish most clicks sooner.
-- The limit of 30 s per call is shorter than a large drive's root needs,
-  and the drive gives no listing until rclone is done.
+- The limit of 30 s per call: a refresh of a folder inside the 594-entry
+  drive ran past it twice on 2026-12-17, and the log does not say which of
+  the two calls ran out; the one root refresh that was timed took about
+  18 s. The drive gives no listing until rclone is done.
 - Finder shows no outcome, neither success nor failure. The app logs the
   failure and shows it on the drive's row.
