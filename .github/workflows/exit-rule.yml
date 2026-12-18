@@ -70,3 +70,32 @@ jobs:
             ${{ runner.temp }}/case-*.log
             ${{ runner.temp }}/disasm-*.txt
           if-no-files-found: warn
+
+  binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .omo/evidence/exit-rule
+      - name: System
+        run: |
+          echo "ProductVersion: $(sw_vers -productVersion) | build $(sw_vers -buildVersion)"
+      - name: The drain, the code before swift_createDefaultExecutorsOnce, and libdispatch's main queue drain, both slices
+        run: bash .omo/evidence/exit-rule/disasm2.sh
+      - name: Upload the disassembly
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/impl-*.txt
+            ${{ runner.temp }}/before-create-*.txt
+            ${{ runner.temp }}/drain.txt
+            ${{ runner.temp }}/from-impl-*.txt
+            ${{ runner.temp }}/from-create-*.txt
+          if-no-files-found: warn
