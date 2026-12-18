@@ -479,9 +479,10 @@ no `thwarted` line for the extension, and no
   path. It can now, and the effect is the same as for an unsandboxed
   process: a refresh of a folder inside a mounted drive or of its root,
   which can stall that drive while it runs.
-- A click that arrives while its drive gives no answer can block the
-  app's main thread: `handleFinderSyncRefresh` matches the clicked path
-  against the drives on the main actor, and the match resolves the path,
-  which `FinderSyncBridge` avoids for this reason. Not observed: no click
-  during a block is on record. The match belongs in the detached task;
-  that is left to a follow-up.
+- A click can block the app's main thread while a mount gives no
+  answer: `handleFinderSyncRefresh` matches the clicked path against the
+  drives on the main actor, and the match resolves the clicked path and
+  the mount path of every configured drive, which `FinderSyncBridge`
+  avoids for this reason. Not observed: no click during a block is on
+  record. The match belongs in the detached task; that is left to a
+  follow-up.
