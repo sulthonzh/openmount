@@ -2,19 +2,20 @@ name: Distributed notification probe (evidence)
 
 # Evidence branch test/evidence-dnc-macos-27 only, never merged.
 #
-# Round 4 (run 50351080806) refuted a blocked main thread: in the one
-# failing sample on macOS 27.0.1 the main queue pulsed 110 times in the
-# 30 s wait with no silence longer than 0.50 s, no fixture cleanup took
-# 2 s, and still the start-up request reached no observer of the process
-# (neither the app's own nor a sentinel thread) and no answer came. The
-# other seven samples of that image and all eight of macOS 26 delivered
-# the same request within 0.2 s.
+# Rounds 3 to 5 traced the failure of the two real-center tests on macOS
+# 27.0.1 to a property of that system: a distributed notification is
+# dropped now and then while the machine is under load. Round 5 (commit
+# a9ce1b9, run 50355631599, job 155354979051) measured it: 2,000 posts in
+# 40 ms lose nothing when the loss test runs alone; inside the suite 3 of 8
+# samples lost between 1 and 98 of them, 1 of 1,000 was lost even at one
+# post every 2 ms, and one sample lost the two single posts the real-center
+# tests wait for while its own 3,200 burst posts were all delivered.
+# macOS 26 lost nothing.
 #
-# This round measures the loss itself: a test with a name of its own
-# posts bursts at three rates and counts what returns on two threads,
-# once alone and once in every suite sample. It also keeps the probes of
-# round 4 without the stack sampler (the sample tool produced no file),
-# and prints what distnoted logged around each lost notification.
+# This round runs the suite 30 times on macOS 27 with the two tests
+# changed: a helper posts the notification again while it goes unanswered,
+# and lines with REAL-CENTER-PROBE say which attempt delivered. The job is
+# red when any sample fails.
 
 on:
   push:
@@ -29,7 +30,7 @@ jobs:
       matrix:
         runner: [xcode-27, macos-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: System and session
@@ -47,11 +48,13 @@ jobs:
         run: |
           log stream --predicate 'process == "distnoted"' --level info --style compact > "$RUNNER_TEMP/distnoted.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/distnoted.pid"
-      - name: Full suite, eight samples
+      - name: Full suite samples
+        env:
+          SAMPLES: ${{ matrix.runner == 'xcode-27' && '30' || '5' }}
         run: |
-          for i in 1 2 3 4 5 6 7 8; do
+          for i in $(seq 1 "$SAMPLES"); do
             echo "=== sample $i starts at $(date -u +%H:%M:%SZ) ==="
-            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|recorded an issue' | cut -c1-1000 || true
+            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|REAL-CENTER-PROBE|recorded an issue' | cut -c1-1000 || true
             echo "=== sample $i ends at $(date -u +%H:%M:%SZ) ==="
           done
       - name: Stop the capture

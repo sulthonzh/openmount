@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Summarize the probes of evidence round 5 for one job.
+"""Summarize evidence round 6 for one job.
 
-Evidence branch test/evidence-dnc-macos-27 only, never merged. Reads the logs of the
-job and prints, per sample: the result of the suite, the two instrumented tests' own
-lines, the loss test's lines, every silence of the main queue, the fixture cleanups
-that took long, and, for a sample that failed, what distnoted logged around the lost
-notification.
+Evidence branch test/evidence-dnc-macos-27 only, never merged. The two real-center tests
+now post again while a post goes unanswered; lines with REAL-CENTER-PROBE say which
+attempt delivered. Per suite sample this prints the result of the suite, the two tests'
+results with the attempt that delivered each, the losses of the loss test and the
+silences of the main queue. A sample that failed also prints what distnoted logged
+around the lost post. At the end come the totals of the job.
 """
 import bisect
 import calendar
@@ -17,17 +18,19 @@ import time
 
 T1 = "mountingPublishesThroughTheRealNotificationCenter"
 T2 = "theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives"
+PLAIN = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def stamp(epoch):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
 
 
-def distnoted_window(path, begin, end, pid):
-    """Lines of the distnoted capture inside [begin, end] that name the test process or OpenMount.
+def read(path):
+    return [PLAIN.sub("", line) for line in open(path, errors="replace").read().splitlines()]
 
-    The capture's timestamps are the runner's local time, which is UTC on these runners.
-    """
+
+def distnoted_window(path, begin, end, pid):
+    """Lines of the distnoted capture inside [begin, end] that name the test process or OpenMount."""
     if not os.path.exists(path):
         return ["   (no distnoted capture in this job)"]
     lines = open(path, errors="replace").read().splitlines()
@@ -45,7 +48,7 @@ def distnoted_window(path, begin, end, pid):
         if moment < begin:
             continue
         total += 1
-        if re.search(r"pid: %d\b|\[%d\]|\(%d\)|openmount" % (pid, pid, pid), line):
+        if re.search(r"pid: %d\b|\[%d\]|openmount" % (pid, pid), line):
             out.append("      " + line[:250])
     header = "   distnoted lines from %s to %s: %d, of which %d name the test process or OpenMount:" % (
         stamp(begin), stamp(end), total, len(out))
@@ -53,54 +56,35 @@ def distnoted_window(path, begin, end, pid):
 
 
 def summarize(path, distnoted):
-    text = open(path, errors="replace").read()
-    lines = re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines()
+    lines = read(path)
     print("=== %s ===" % os.path.basename(path))
     for line in lines:
-        if "Test run with" in line:
-            print("   " + line.strip()[:170])
+        if "Test run with" in line or "recorded an issue" in line:
+            print("   " + line.strip()[:260])
+        if re.search(r"Test (%s|%s)\(\) (passed|failed) after" % (T1, T2), line):
+            print("   " + line.strip()[:200])
     for line in lines:
-        if "recorded an issue" in line or re.search(
-                r"Test (%s|%s|probeDistributedNotificationLoss)\(\) (passed|failed) after" % (T1, T2), line):
-            print("   " + line.strip()[:230])
+        if re.match(r"\s*REAL-CENTER-PROBE", line):
+            print("   " + line.strip()[:220])
     for line in lines:
-        if re.match(r"\s*(DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE)", line):
-            print("   " + line.strip()[:700])
-    cleanups = {}
-    for line in lines:
-        hit = re.search(r"FX-PROBE cleanup start \| root (\S+) \| epoch (\d+\.\d+) \| main thread (\S+)", line)
-        if hit:
-            cleanups[hit.group(1)] = [float(hit.group(2)), None, hit.group(3)]
-        hit = re.search(r"FX-PROBE cleanup end \| root (\S+) \| after (\d+(?:\.\d+)?) s", line)
-        if hit and hit.group(1) in cleanups:
-            cleanups[hit.group(1)][1] = cleanups[hit.group(1)][0] + float(hit.group(2))
-    long_ones = sorted(
-        [(round(c[1] - c[0], 1), c[2]) for c in cleanups.values() if c[1] is not None and c[1] - c[0] >= 2], reverse=True)
-    print("   fixture cleanups %d | longer than 2 s (seconds, on main thread): %s" % (len(cleanups), long_ones[:6] or "none"))
-    pid = None
-    for line in lines:
-        hit = re.search(r"DNC-PROBE ready \|.*pid (\d+)", line)
-        if hit:
-            pid = int(hit.group(1))
-    lost = []
-    for line in lines:
-        if "DNC2-PROBE wait ended | answered false" in line:
-            lost.append(("the request of the start-up test", "DNC2-PROBE request posted"))
-        if "DNC-PROBE wait ended | nil-queue observer arrived false" in line:
-            lost.append(("the folder list of the mount test", "DNC-PROBE mount returned"))
-    for what, marker in lost:
-        epoch = None
+        if re.match(r"\s*LOSS-PROBE", line):
+            print("   " + line.strip()[:260])
+    print("   main-queue silences of 3 s or more: %d | fixture cleanups: %d" % (
+        sum(1 for line in lines if re.match(r"\s*STALL-PROBE", line)),
+        sum(1 for line in lines if "FX-PROBE cleanup start" in line)))
+    if any("recorded an issue" in line for line in lines):
+        pid, epoch = None, None
         for line in lines:
-            if marker in line:
-                hit = re.search(r"epoch (\d+\.\d+)", line)
-                if hit:
-                    epoch = float(hit.group(1))
-        if epoch is None:
-            print("   LOST %s: the time of its post was not found" % what)
-            continue
-        print("   LOST %s: posted at epoch %.2f (%s), never arrived" % (what, epoch, stamp(epoch)))
-        for extra in distnoted_window(distnoted, epoch - 3, epoch + 35, pid or -1):
-            print(extra)
+            hit = re.search(r"DNC2-PROBE request posted \| epoch (\d+\.\d+)", line)
+            if hit:
+                epoch = float(hit.group(1))
+            hit = re.search(r"DNC-PROBE ready \|.*pid (\d+)", line)
+            if hit:
+                pid = int(hit.group(1))
+        if epoch is not None:
+            print("   the start-up request of this sample was first posted at epoch %.2f (%s)" % (epoch, stamp(epoch)))
+            for extra in distnoted_window(distnoted, epoch - 3, epoch + 35, pid or -1):
+                print(extra)
 
 
 def main():
@@ -109,11 +93,11 @@ def main():
     alone = os.path.join(root, "alone.log")
     if os.path.exists(alone):
         print("=== the loss test alone, without the suite ===")
-        for line in re.sub(r"\x1b\[[0-9;]*m", "", open(alone, errors="replace").read()).splitlines():
+        for line in read(alone):
             if "LOSS-PROBE" in line or "Test run with" in line or "recorded an issue" in line:
-                print("   " + line.strip()[:400])
-    paths = glob.glob(os.path.join(root, "suite-*.log"))
-    paths.sort(key=lambda p: int(re.search(r"(\d+)", os.path.basename(p)).group(1)))
+                print("   " + line.strip()[:300])
+    paths = sorted(glob.glob(os.path.join(root, "suite-*.log")),
+                   key=lambda p: int(re.search(r"(\d+)", os.path.basename(p)).group(1)))
     if not paths:
         print("no suite logs under %s" % root)
         return 1
@@ -122,6 +106,20 @@ def main():
             summarize(path, distnoted)
         except Exception as exc:  # noqa: BLE001 - the report must not hide the other samples
             print("   could not summarize %s: %s: %s" % (os.path.basename(path), type(exc).__name__, exc))
+    samples = red = again = own_list = lossy = 0
+    attempts = {}
+    for path in paths:
+        text = "\n".join(read(path))
+        samples += 1
+        red += 1 if "recorded an issue" in text else 0
+        again += text.count("REAL-CENTER-PROBE posting again")
+        own_list += text.count("mount list within 5 s | true")
+        lossy += 1 if re.search(r"LOSS-PROBE.*lost [1-9]", text) else 0
+        for hit in re.finditer(r"REAL-CENTER-PROBE delivered on attempt (\d+)", text):
+            attempts[hit.group(1)] = attempts.get(hit.group(1), 0) + 1
+    print("TOTAL samples %d | red %d | the mount's own list arrived within 5 s in %d | posts made again %d | "
+          "delivered on attempt %s | samples whose loss test lost some %d" % (
+              samples, red, own_list, again, dict(sorted(attempts.items())) or "none", lossy))
     return 0
 
 

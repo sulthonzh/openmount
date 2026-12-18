@@ -415,6 +415,45 @@ struct MountManagerTests {
         return condition()
     }
 
+    /// Posts one notification through the real distributed notification center and waits
+    /// `window` seconds for `arrived`; posts it again while it has not arrived, at most
+    /// `attempts` times in all. Returns the attempt that delivered, or 0.
+    ///
+    /// A distributed notification is a best-effort service, and macOS 27.0.1 drops one
+    /// now and then while the machine is under load (measured 2026-12-18 on the GitHub
+    /// image xcode-27: 3 of 8 full-suite samples lost between 1 and 98 of 2,000 posts,
+    /// and 1 sample lost the single posts of both real-center tests; macOS 26 lost
+    /// none). A test that waits on one post measures the operating system. These tests
+    /// hold the wiring, which is the name, the payload and the observer: one delivery
+    /// proves it, and a dropped post is asked for again.
+    @MainActor
+    private func postUntilArrived(
+        _ name: Notification.Name,
+        userInfo: [AnyHashable: Any]?,
+        label: String,
+        window: TimeInterval = 5,
+        attempts: Int = 4,
+        arrived: () -> Bool
+    ) async -> Int {
+        for attempt in 1...attempts {
+            if attempt > 1 {
+                print("REAL-CENTER-PROBE posting again | attempt \(attempt) of \(attempts) | \(label) | epoch \(Date().timeIntervalSince1970)")
+            }
+            DistributedNotificationCenter.default().postNotificationName(
+                name,
+                object: nil,
+                userInfo: userInfo,
+                deliverImmediately: true
+            )
+            if await waitFor(window, arrived) {
+                print("REAL-CENTER-PROBE delivered on attempt \(attempt) | \(label) | epoch \(Date().timeIntervalSince1970)")
+                return attempt
+            }
+        }
+        print("REAL-CENTER-PROBE not delivered after \(attempts) attempts | \(label)")
+        return 0
+    }
+
     private func failedMessage(_ phase: MountPhase) -> String? {
         if case .failed(let message) = phase { return message }
         return nil
@@ -2549,7 +2588,21 @@ struct MountManagerTests {
         let runtime = manager.runtime(for: drive.id)
         print("DNC-PROBE mount returned | after \(mountReturned.timeIntervalSince(ready)) s | epoch \(mountReturned.timeIntervalSince1970) | phase \(manager.phase(for: drive.id)) | lastError \(String(describing: runtime.lastError)) | pid \(String(describing: runtime.pid)) | lists so far: nil-queue \(delivered.snapshot().count), main-queue \(deliveredOnMain.snapshot().count), sentinel \(sentinel.folderLists.count)")
 
-        let arrived = await waitFor(30) { delivered.snapshot().contains([drive.mountPath]) }
+        // The mount posts the list once. When that post is dropped, the start-up request
+        // of the extension makes the app post the same list again
+        // (MountManager.observeFinderSyncRequests), which gives the observer another
+        // delivery without touching the manager.
+        let arrivedWithTheMount = await waitFor(5) { delivered.snapshot().contains([drive.mountPath]) }
+        print("REAL-CENTER-PROBE mount list within 5 s | \(arrivedWithTheMount)")
+        var arrived = arrivedWithTheMount
+        if !arrived {
+            let attempt = await postUntilArrived(
+                Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
+                userInfo: nil,
+                label: "T1"
+            ) { delivered.snapshot().contains([drive.mountPath]) }
+            arrived = attempt > 0
+        }
         let waitEnded = Date()
         let beat = ProbeWatchdog.shared.pulse(since: mountReturned)
         let ownLists = { (lists: [[String]]) in lists.filter { $0 == [drive.mountPath] }.count }
@@ -2588,15 +2641,14 @@ struct MountManagerTests {
         // What every copy of the extension posts when it launches.
         let requestPosted = Date()
         print("DNC2-PROBE request posted | epoch \(requestPosted.timeIntervalSince1970) | pid \(ProcessInfo.processInfo.processIdentifier) | phase \(manager.phase(for: drive.id))")
-        DistributedNotificationCenter.default().postNotificationName(
+        // Real delivery through distnoted, on the main queue. The request is posted
+        // again while it goes unanswered (postUntilArrived).
+        let answeredOnAttempt = await postUntilArrived(
             Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
-            object: nil,
             userInfo: nil,
-            deliverImmediately: true
-        )
-
-        // Real delivery through distnoted, on the main queue.
-        let answered = await waitFor(30) { published.snapshot().contains([drive.mountPath]) }
+            label: "T2"
+        ) { published.snapshot().contains([drive.mountPath]) }
+        let answered = answeredOnAttempt > 0
         let waitEnded = Date()
         let beat = ProbeWatchdog.shared.pulse(since: requestPosted)
         let firstSeen = requestSentinel.received.first.map { String(format: "%.2f", $0.timeIntervalSince1970) } ?? "never"
