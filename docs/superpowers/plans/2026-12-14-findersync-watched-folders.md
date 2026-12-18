@@ -1616,8 +1616,10 @@ Whether it ships is the owner's decision. The spec's addendum of
   folder gives no listing: about 18 s for the 594-entry root at 11:06:23,
   and past the limit at 05:56 and 10:55, after which the drive answered
   again about five minutes later. A 22-entry root (11:09:38) showed no
-  pause. The app gives each call 30 s, and for a folder inside a drive it
-  refreshes the drive's root first, then the folder.
+  pause. The app gives each call 30 s, and for a folder inside an NFS drive
+  it refreshes the folder's parent first (the drive's root for a folder
+  directly inside it),
+  then the folder.
 - Not observed directly: the refresh itself. rclone writes nothing to its
   log for the call.
 
