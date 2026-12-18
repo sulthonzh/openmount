@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-@_spi(ExperimentalCustomExecutors) import _Concurrency
 
 // What ends a process whose main function is async, and what keeps it alive?
 // Evidence program of branch test/evidence-exit-rule; never merges.
@@ -18,6 +17,11 @@ import Foundation
 // main run loop returns, and a base run loop on the main thread returns before
 // its timeout only when it is stopped: CFRunLoopStop, or the per-mode
 // _CFRunLoopStopMode.
+//
+// A client cannot name the class of the main executor (the executors SPI is not in
+// the public interface of the SDK), so the stop cases are the proof of which run()
+// the drain calls: a process that ends at a stop of the main run loop runs
+// CFRunLoopRun().
 
 var kept: [Any] = []
 var quietDelay: useconds_t = 3_000_000
@@ -49,7 +53,7 @@ enum MainRunLoopKeeper {
 
     static func install() {
         let observer = CFRunLoopObserverCreateWithHandler(
-            kCFAllocatorDefault, CFOptionFlags(kCFRunLoopAllActivities.rawValue), true, 0
+            kCFAllocatorDefault, CFRunLoopActivity.allActivities.rawValue, true, 0
         ) { _, activity in
             switch activity {
             case .entry:
@@ -116,7 +120,6 @@ struct ExitRule {
         let started = Date()
         await arm(name)
         note("case \(name): armed; main thread \(Thread.isMainThread); pid \(ProcessInfo.processInfo.processIdentifier)")
-        note("the main executor is \(String(reflecting: type(of: MainActor.executor)))")
         let quiet = name.hasPrefix("all-quiet") || name == "runloop-spin-then-quiet"
         let woke = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             if quiet {

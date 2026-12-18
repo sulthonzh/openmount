@@ -19,53 +19,43 @@ dump_from() {
   fi
 }
 
-# symbols <arch-or-dash> <dylib> <extended regular expression>
-symbols() {
-  if [ "$1" = - ]; then
-    xcrun nm -n "$2" 2>/dev/null
-  else
-    xcrun nm -arch "$1" -n "$2" 2>/dev/null
-  fi | awk -v pattern="$3" 'NF >= 3 && $3 ~ pattern { print $3 }'
-}
-
-# show <arch-or-dash> <dylib> <symbol> <id> <lines>
+# show <arch-or-dash> <dylib> <label that otool must print on its first line> <id> <lines> <candidate names...>
 show() {
-  local arch="$1" lib="$2" symbol="$3" id="$4" limit="$5"
-  local out="$T/fn-$arch-$id.txt" body="$T/fn-$arch-$id.body.txt"
-  dump_from "$arch" "$lib" "$symbol" "$out"
-  if [ ! -s "$out" ] || ! head -n 1 "$out" | grep -q -E ':$'; then
-    echo "---- [$arch] $symbol: no dump ($(head -c 200 "$out.err" 2>/dev/null | tr '\n' ' '))"
+  local arch="$1" lib="$2" label="$3" id="$4" limit="$5"
+  shift 5
+  local out="$T/fn-$arch-$id.txt" body="$T/fn-$arch-$id.body.txt" symbol tried=""
+  for symbol in "$@"; do
+    tried="$tried $symbol"
+    dump_from "$arch" "$lib" "$symbol" "$out"
+    if [ "$(grep -m 1 -E ':$' "$out" 2>/dev/null)" = "$label" ]; then break; fi
+    symbol=""
+  done
+  if [ -z "$symbol" ]; then
+    echo "---- [$arch] $label not dumped; tried:$tried | otool said: $(head -c 200 "$out.err" 2>/dev/null | tr '\n' ' ')"
     return
   fi
-  awk 'NR == 1 { print; next } /:$/ { exit } /^[0-9a-f]{9,16}[[:space:]]/ { print }' "$out" > "$body"
-  echo "---- [$arch] $(head -n 1 "$body") | $(grep -c -E '^[0-9a-f]{9,16}[[:space:]]' "$body") instructions | nm name $symbol ----"
+  awk '/:$/ { if (started) exit; started = 1; print; next } started && /^[0-9a-f]{9,16}[[:space:]]/ { print }' "$out" > "$body"
+  echo "---- [$arch] $(head -n 1 "$body") | asked as $symbol | $(grep -c -E '^[0-9a-f]{9,16}[[:space:]]' "$body") instructions ----"
   cut -c1-190 "$body" | head -n "$limit"
 }
 
 echo "== ProductVersion $(sw_vers -productVersion) | build $(sw_vers -buildVersion)"
+echo "== what nm says about the concurrency library (first lines):"
+xcrun nm -n "$CONC" 2>&1 | head -n 3
+echo "== what nm finds for the names of the path:"
+xcrun nm -n "$CONC" 2>&1 | grep -E 'swift_exit|asyncMainDrainQueue|swift_dispatchMain|MainExecutorC3run|MainExecutorC4stop' | head -n 20
+
 for arch in default arm64; do
   if [ "$arch" = default ]; then A=-; else A="$arch"; fi
   echo "================ libswift_Concurrency, slice $arch ================"
-  names=$(symbols "$A" "$CONC" '^_+swift_(exit|dispatchMain|task_asyncMainDrainQueueImpl|task_asyncMainDrainQueue|createDefaultExecutorsOnce)$|^\$s.*MainExecutorC3run.*$|^\$s.*MainExecutorC4stop.*$')
-  if [ -z "$names" ]; then
-    echo "[$arch] nm gave none of the names"
-    continue
-  fi
-  i=0
-  for name in $names; do
-    i=$((i + 1))
-    case "$name" in
-      *MainExecutor*) lines=45 ;;
-      *) lines=100 ;;
-    esac
-    show "$A" "$CONC" "$name" "c$i" "$lines"
-  done
+  show "$A" "$CONC" '__swift_exit:' c1 12 '__swift_exit' '_swift_exit'
+  show "$A" "$CONC" '_swift_task_asyncMainDrainQueueImpl:' c2 110 '_swift_task_asyncMainDrainQueueImpl' '__swift_task_asyncMainDrainQueueImpl'
+  show "$A" "$CONC" '_swift_dispatchMain:' c3 14 '_swift_dispatchMain' '__swift_dispatchMain'
+  show "$A" "$CONC" '_$s10_Concurrency15CFMainExecutorC3runyyKF:' c4 45 '$s10_Concurrency15CFMainExecutorC3runyyKF' '_$s10_Concurrency15CFMainExecutorC3runyyKF'
+  show "$A" "$CONC" '_$s10_Concurrency19DispatchMainExecutorC3runyyKF:' c5 45 '$s10_Concurrency19DispatchMainExecutorC3runyyKF' '_$s10_Concurrency19DispatchMainExecutorC3runyyKF'
+  show "$A" "$CONC" '_$s10_Concurrency15CFMainExecutorC4stopyyF:' c6 30 '$s10_Concurrency15CFMainExecutorC4stopyyF' '_$s10_Concurrency15CFMainExecutorC4stopyyF'
 done
 
 echo "================ libdispatch ================"
-names=$(symbols - "$DISP" '^_+(dispatch_main|_dispatch_main_queue_drain|_dispatch_main_queue_callback_4CF)$')
-i=0
-for name in $names; do
-  i=$((i + 1))
-  show - "$DISP" "$name" "d$i" 260
-done
+show - "$DISP" '__dispatch_main_queue_drain:' d1 300 '__dispatch_main_queue_drain' '___dispatch_main_queue_drain'
+show - "$DISP" '__dispatch_main_queue_callback_4CF:' d2 80 '__dispatch_main_queue_callback_4CF' '___dispatch_main_queue_callback_4CF'
