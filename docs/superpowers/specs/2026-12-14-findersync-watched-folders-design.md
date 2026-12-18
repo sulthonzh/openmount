@@ -389,9 +389,11 @@ machine confirm, and then tag `v0.8.1`.
 - A refresh is rclone's work, and while rclone re-reads a folder that
   folder gives no listing in Finder. The time grows with the folder:
   measured on 2026-12-17, about 18 s for a drive root with 594 entries,
-  and no visible pause for one with 22. Twice that day the 594-entry root
-  ran past the app's limit of 30 s per call: the app logged `Folder
-  refresh failed`, and the drive answered again about five minutes later.
+  and no visible pause for one with 22. Twice that day a refresh of a
+  folder inside that drive ran past the app's limit of 30 s per call; the
+  log does not say which of the two calls ran out. The app logged `Folder
+  refresh failed`, and the drive answered again about five minutes later;
+  the cause of those minutes is not established.
   Finder shows no outcome either way. Neither change alters this.
 
 ## Addendum of 2026-12-16: the click's carriage (a change of its own)
