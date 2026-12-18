@@ -13,6 +13,7 @@ enum Log {
     static let shell = Logger(subsystem: subsystem, category: "shell")
     static let deps = Logger(subsystem: subsystem, category: "deps")
     static let config = Logger(subsystem: subsystem, category: "config")
+    static let finder = Logger(subsystem: subsystem, category: "finder")
 }
 
 enum System {

@@ -6,6 +6,9 @@ import Testing
 #if canImport(OpenMountFinderSync)
 @testable import OpenMountFinderSync
 #endif
+#if canImport(OpenMount)
+@testable import OpenMount
+#endif
 
 /// Locks the FinderSync extension's runtime wiring contract.
 ///
@@ -86,6 +89,135 @@ struct FinderSyncExtensionTests {
         // posting rather than crash or fire a pathless refresh.
         let finderSync = FinderSyncExtension()
         finderSync.refreshFolder(nil)
+    }
+
+    // MARK: Build
+
+    /// scripts/build-findersync.sh compiles this one source file into
+    /// the appex, whose entry point is `_NSExtensionMain` (a linker
+    /// symbol), so the file's top-level code never runs. Without
+    /// `-parse-as-library` the compiler takes the file as that
+    /// top-level code: a file-level constant, the log handle is one,
+    /// is then initialized by code that is never reached, and the
+    /// extension logs nothing. The extension's log lines are new for
+    /// issue #110 and were first written that way: on 2026-12-16 an
+    /// installed build left no line in the log store, and a file with
+    /// a file-level constant beside one inside a type lost exactly the
+    /// first one's line. This suite cannot see the defect, because here
+    /// the file is compiled as part of a library, so the build flag is
+    /// pinned instead. The flag is matched as a line of the compiler
+    /// call, not as any mention, so a comment cannot satisfy it.
+    @Test func extensionBuildParsesItsSourceAsALibrary() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // FinderSyncExtensionTests.swift -> OpenMountTests
+            .deletingLastPathComponent()   // -> Tests
+            .deletingLastPathComponent()   // -> repo root
+        let script = try String(
+            contentsOf: repoRoot.appendingPathComponent("scripts/build-findersync.sh"),
+            encoding: .utf8
+        )
+        let lines = script.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.contains("-parse-as-library \\"))
+    }
+
+    // MARK: Watched folders
+
+    @Test func principalClassCanBeCreatedThroughTheObjCRuntime() {
+        // The FinderSync framework creates the principal class with
+        // -init. Replacing the zero-argument initializer with one that
+        // carries a default argument makes this call stop the process
+        // with "Use of unimplemented initializer" (probe, 2026-12-14).
+        let cls = NSClassFromString("FinderSyncExtension") as? NSObject.Type
+        #expect(cls != nil)
+        #expect(cls?.init() is FinderSyncExtension)
+    }
+
+    @Test func watchedFoldersNamesAndKeyEqualTheAppsConstants() {
+        // The appex is built from the extension file alone, so both
+        // sides hardcode the contract; a literal renamed on one side
+        // would silence the menu or the answer.
+        #expect(FinderSyncExtension.watchedFoldersNotification == FinderSyncBridge.watchedFoldersNotification)
+        #expect(FinderSyncExtension.requestWatchedFoldersNotification == FinderSyncBridge.requestWatchedFoldersNotification)
+        #expect(FinderSyncExtension.foldersKey == FinderSyncBridge.foldersKey)
+    }
+
+    @Test func payloadFoldersKeepStringsAndReadAnythingElseAsNoFolders() {
+        #expect(FinderSyncExtension.folders(fromUserInfo: ["folders": ["/Volumes/A", "/Volumes/B"]]) == ["/Volumes/A", "/Volumes/B"])
+        #expect(FinderSyncExtension.folders(fromUserInfo: ["folders": ["/Volumes/A", 7, "/Volumes/B"]]) == ["/Volumes/A", "/Volumes/B"])
+        #expect(FinderSyncExtension.folders(fromUserInfo: ["folders": "not a list"]) == [])
+        #expect(FinderSyncExtension.folders(fromUserInfo: ["other": ["/Volumes/A"]]) == [])
+        #expect(FinderSyncExtension.folders(fromUserInfo: nil) == [])
+    }
+
+    @Test func watchedDirectoryURLsAlwaysIncludeVolumesAndSkipUnusablePaths() {
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        let drive = URL(fileURLWithPath: "/Volumes/Drive")
+        let otherDrive = URL(fileURLWithPath: "/Volumes/Other Drive")
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: []) == [volumes])
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive"]) == [volumes, drive])
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive", "/Volumes/Drive"]) == [volumes, drive])
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["", "relative/path", "/Volumes/Drive"]) == [volumes, drive])
+        #expect(FinderSyncExtension.watchedDirectoryURLs(forFolders: ["/Volumes/Drive", "/Volumes/Other Drive"]) == [volumes, drive, otherDrive])
+    }
+
+    @Test func startRegistersTheVolumesFolder() {
+        let registrations = LockedArray<Set<URL>>()
+        let finderSync = FinderSyncExtension(register: { registrations.append($0) })
+        finderSync.start()
+        #expect(registrations.snapshot().first == [URL(fileURLWithPath: "/Volumes")])
+    }
+
+    @Test func applyRegistersOnlyWhenTheFolderListChanges() {
+        let registrations = LockedArray<Set<URL>>()
+        let finderSync = FinderSyncExtension(register: { registrations.append($0) })
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        let drive = URL(fileURLWithPath: "/Volumes/Watched Drive")
+
+        finderSync.apply(folders: ["/Volumes/Watched Drive"])
+        #expect(registrations.snapshot().last == [volumes, drive])
+
+        // The same list again is not a change: nothing new is registered.
+        finderSync.apply(folders: ["/Volumes/Watched Drive"])
+        #expect(registrations.snapshot().count == 1)
+
+        // The last drive unmounts: /Volumes is the only folder left.
+        finderSync.apply(folders: [])
+        #expect(registrations.snapshot().last == [volumes])
+    }
+
+    @Test func startAsksTheAppForItsWatchedFoldersWithoutAPayload() async {
+        let box = NotificationBox()
+        let token = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(rawValue: FinderSyncExtension.requestWatchedFoldersNotification),
+            object: nil,
+            queue: nil
+        ) { note in
+            box.record(note.userInfo == nil ? "no payload" : "has a payload")
+        }
+        defer { DistributedNotificationCenter.default().removeObserver(token) }
+
+        let finderSync = FinderSyncExtension(register: { _ in })
+        finderSync.start()
+
+        // Real delivery through distnoted; same bounded patience as the
+        // click hop above.
+        let asked = await waitFor(30) { box.paths.contains("no payload") }
+        #expect(asked)
+    }
+
+    @Test func watchedFoldersPostedByTheAppAreRegistered() async {
+        let registrations = LockedArray<Set<URL>>()
+        let volumes = URL(fileURLWithPath: "/Volumes")
+        let drive = URL(fileURLWithPath: "/Volumes/Arriving Drive")
+        let finderSync = FinderSyncExtension(register: { registrations.append($0) })
+        finderSync.start()
+
+        // The app's real post, through distnoted, to this extension.
+        FinderSyncBridge.post(folders: ["/Volumes/Arriving Drive"])
+
+        let registered = await waitFor(30) { registrations.snapshot().contains([volumes, drive]) }
+        #expect(registered)
+        withExtendedLifetime(finderSync) {}
     }
 }
 

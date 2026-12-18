@@ -47,8 +47,16 @@ mkdir -p "$APP/Contents/MacOS"
 
 echo "==> Compiling the FinderSync extension (arm64 + x86_64)"
 for ARCH in arm64 x86_64; do
+    # -parse-as-library: the entry point is _NSExtensionMain, so this
+    # file's top-level code never runs. Without the flag the compiler
+    # takes the single file as that code, a file-level constant (the
+    # log handle is one) is initialized by code that is never reached,
+    # and the extension logs nothing. The test harness compiles the
+    # file as a library and cannot see the difference, so
+    # FinderSyncExtensionTests pins the flag on the line below.
     swiftc \
         -swift-version 5 \
+        -parse-as-library \
         -target "${ARCH}-apple-macos${MIN_TARGET}" \
         -sdk "$SDK" \
         -framework FinderSync \

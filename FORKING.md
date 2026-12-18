@@ -99,12 +99,19 @@ rename by itself: its expectation reads the catalog or `Brand`.
   names, container UUID). If you ship it, update its constants by hand.
 - **The FinderSync extension's runtime identity and its menu copy** -
   the appex bundle ID (`org.openmount.app.FinderSync` upstream) IS
-  stamped from `bundleIdentifier` by `scripts/build-findersync.sh`, but
-  the distributed-notification name the extension posts and the matching
-  observer constant in `MountManager` are literal strings; a fork that
-  changes the bundle ID should update the notification name pair to
-  stay self-consistent. The menu the extension adds to Finder is
-  literal too: its title and its one item type the product name
+  stamped from `bundleIdentifier` by `scripts/build-findersync.sh`, and
+  the extension's log subsystem follows that bundle ID, but the
+  distributed-notification names are literal strings that a fork
+  changing the bundle ID should rename together to stay
+  self-consistent: the refresh pair (`refreshNotification` in
+  `Sources/OpenMountFinderSync/FinderSyncExtension.swift` and the
+  observer literal in `MountManager.observeFinderSyncRefresh`), and
+  the watched-folder pair with its payload key
+  (`Sources/OpenMountCore/Services/FinderSyncBridge.swift` on the app
+  side; `watchedFoldersNotification`, `requestWatchedFoldersNotification`
+  and `foldersKey` in `FinderSyncExtension.swift` on the extension
+  side, held equal by pin tests). The menu the extension adds to Finder
+  is literal too: its title and its one item type the product name
   (`Sources/OpenMountFinderSync/FinderSyncExtension.swift`), and so do
   the appex's names (`Packaging/findersync/Info.plist`,
   `scripts/build-findersync.sh`, `Makefile`).
@@ -258,7 +265,9 @@ changes in THIS repo):
   above.
 - String assertions that spell another Brand constant's value, which
   the two-line rename does not exercise: `ConfigStoreMoreTests` (App
-  Support dir name) and `MountManagerTests` (hosts alias / server name).
+  Support dir name), `MountManagerTests` (hosts alias / server name)
+  and `FinderSyncBridgeTests` (the watched-folder notification names
+  and payload key).
 
 `OnboardingViewTests`, `AddConnectionViewTests` and
 `MenuBarControllerTests` are no longer listed: the experiment above fails

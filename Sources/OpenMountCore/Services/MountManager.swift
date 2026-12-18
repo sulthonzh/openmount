@@ -101,6 +101,10 @@ final class MountManager: ObservableObject {
     /// constructs the real client on the shared session - identical
     /// production behavior).
     private let rcClientFactory: (Int?, RCCredentials) -> RcloneRCClient?
+    /// Sends the watched-folder list to the FinderSync extension.
+    /// Injectable so tests assert what was published without distnoted
+    /// timing (ARCHITECTURE.md, Rule 4).
+    private let watchedFoldersPublisher: ([String]) -> Void
 
     /// Per-drive rclone log files (mode 600, truncated per mount session).
     /// Derived from the store's directory so test harnesses stay isolated
@@ -111,12 +115,14 @@ final class MountManager: ObservableObject {
         store: ConfigStore,
         rclone: RcloneService,
         dependencies: DependencyManager,
-        rcClientFactory: @escaping (Int?, RCCredentials) -> RcloneRCClient? = { RcloneRCClient(port: $0, credentials: $1) }
+        rcClientFactory: @escaping (Int?, RCCredentials) -> RcloneRCClient? = { RcloneRCClient(port: $0, credentials: $1) },
+        watchedFoldersPublisher: @escaping ([String]) -> Void = { FinderSyncBridge.post(folders: $0) }
     ) {
         self.store = store
         self.rclone = rclone
         self.dependencies = dependencies
         self.rcClientFactory = rcClientFactory
+        self.watchedFoldersPublisher = watchedFoldersPublisher
         let logs = store.directory.appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: logs.path)
@@ -124,6 +130,7 @@ final class MountManager: ObservableObject {
         // After all stored properties are initialized (Swift requires
         // this ordering before self can be captured).
         observeFinderSyncRefresh()
+        observeFinderSyncRequests()
     }
 
     /// Test seam: drops the in-memory runtime/process/rc state exactly
@@ -626,6 +633,9 @@ final class MountManager: ObservableObject {
         processes[drive.id] = nil
         runtimes[drive.id] = nil
         store.remove(driveID: drive.id)
+        // A drive whose unmount failed stays .mounted (F1) and may still be
+        // force-unmounted above; updateRuntime never sees that removal.
+        publishWatchedFolders()
     }
 
     // MARK: - Finder
@@ -659,11 +669,47 @@ final class MountManager: ObservableObject {
             // Delivers on queue: .main (guaranteed above); assumeIsolated
             // lets the Sendable closure touch MainActor state.
             MainActor.assumeIsolated {
-                guard let self,
-                      let path = notification.userInfo?["path"] as? String else { return }
-                self.handleFinderSyncRefresh(path: path)
+                self?.handleFinderSyncClick(notification.userInfo)
             }
         }
+    }
+
+    /// Observes the FinderSync extension's start-up request. Every
+    /// copy of the extension asks when it launches, and it can launch
+    /// before the app has posted anything.
+    private func observeFinderSyncRequests() {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // Delivers on queue: .main; assumeIsolated lets the Sendable
+            // closure touch MainActor state.
+            MainActor.assumeIsolated {
+                self?.publishWatchedFolders()
+            }
+        }
+    }
+
+    /// The extension's click: a folder path when Finder supplied a
+    /// target. A click that arrives without one is logged rather than
+    /// ignored, because that is how a macOS release that strips the
+    /// payload of a sandboxed sender would show up.
+    func handleFinderSyncClick(_ userInfo: [AnyHashable: Any]?) {
+        guard let path = userInfo?["path"] as? String else {
+            Log.finder.warning("Refresh click arrived without a folder path")
+            return
+        }
+        Log.finder.log("Refresh click for \(path, privacy: .public)")
+        handleFinderSyncRefresh(path: path)
+    }
+
+    /// Tells the FinderSync extension which folders to watch.
+    private func publishWatchedFolders() {
+        let folders = FinderSyncBridge.watchedFolders(in: store.drives, phases: runtimes.mapValues(\.phase))
+        let listed = folders.joined(separator: ", ")
+        Log.finder.log("Sending \(folders.count) watched folder(s): \(listed, privacy: .public)")
+        watchedFoldersPublisher(folders)
     }
 
     func handleFinderSyncRefresh(path: String) {
@@ -1178,8 +1224,12 @@ final class MountManager: ObservableObject {
 
     private func updateRuntime(_ id: UUID, _ mutate: (inout DriveRuntime) -> Void) {
         var runtime = runtimes[id] ?? DriveRuntime(connectivity: lastConnectivity)
+        let wasMounted = runtime.phase == .mounted
         mutate(&runtime)
         runtimes[id] = runtime
+        // A drive entering or leaving .mounted changes the folder list
+        // the FinderSync extension watches.
+        if (runtime.phase == .mounted) != wasMounted { publishWatchedFolders() }
     }
 
     func refreshLogTail(for id: UUID) {
