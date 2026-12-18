@@ -477,5 +477,5 @@ no `thwarted` line for the extension, and no
 - With the menu fix alone a sandboxed process could not make the app
   refresh a folder, because its post could not carry the path. It can
   now, and the effect is the same as for an unsandboxed process: a
-  refresh of a folder inside a mounted drive, which can stall that drive
-  while it runs.
+  refresh of a folder inside a mounted drive or of its root, which can
+  stall that drive while it runs.
