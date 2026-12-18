@@ -20,11 +20,19 @@ name: Distributed notification probe (evidence)
 # line, and two failed in other tests, each already failing before the
 # second post of the request.
 #
-# This round runs the two tests as the pull request carries them, without
-# probe lines inside them: while the list goes unanswered, the drive is
-# mounted again or the start-up request is posted again, four attempts at
-# most, five seconds apart. Every sample log is kept as an artifact, and
-# the job is red when a sample fails or prints no result.
+# Round 7 (commit 713eaba, run 50383720668) ran the two tests as the
+# pull request first carried them: four attempts, five seconds apart. The
+# review of the pull request then read the healthy latencies of rounds 4
+# and 5 from the job logs: on macOS 26 the answer to the request took
+# 5.39 s, 5.51 s and 10.03 s in 3 of 16 green samples, so five seconds
+# ends before a healthy answer there, and four windows gave twenty
+# seconds where each test allowed thirty.
+#
+# This round runs the two tests as the pull request carries them now,
+# without probe lines inside them: while the list goes unanswered, the
+# drive is mounted again or the start-up request is posted again, three
+# attempts at most, ten seconds apart. Every sample log is kept as an
+# artifact, and the job is red when a sample fails or prints no result.
 
 on:
   push:

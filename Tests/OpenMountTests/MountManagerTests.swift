@@ -2516,21 +2516,23 @@ struct MountManagerTests {
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
 
-        // A mount posts the list once. A distributed notification is a best-effort
-        // service, and macOS 27.0.1 drops one now and then while the machine is under
-        // load (measured 2026-12-18 on the GitHub image xcode-27: 3 of 8 full-suite
-        // samples lost between 1 and 98 of 2,000 posts, and 1 sample lost the single
-        // posts of these two tests; macOS 26 lost none). A test that waits on one post
-        // measures the operating system. So when the list does not arrive, the drive is
-        // mounted again, four mounts at most: every mount posts the list once, through
-        // the production wiring, and one delivery proves it.
+        // A mount posts the list once, when the drive becomes mounted. A distributed
+        // notification is a best-effort service, and macOS 27.0.1 drops one now and then
+        // while the machine is under load (measured 2026-12-18 on the GitHub image
+        // xcode-27: 3 of 8 full-suite samples lost between 5 and 98 of 2,000 posts, and
+        // 1 of 1,000 at one post every 2 ms; in 1 sample the single posts of these two
+        // tests were lost; macOS 26 lost none). A test that waits on one post measures
+        // the operating system: a list that comes at all comes within a few seconds, and
+        // a dropped one never comes. So when the list has not arrived after ten seconds,
+        // the drive is mounted again, three mounts at most. That is thirty seconds of
+        // waiting, the time this test allowed before, and one delivery proves the wiring.
         var arrived = false
-        for attempt in 1...4 {
+        for attempt in 1...3 {
             if attempt > 1 {
                 await manager.unmount(drive)
             }
             await manager.mount(drive)
-            arrived = await waitFor(5) { delivered.snapshot().contains([drive.mountPath]) }
+            arrived = await waitFor(10) { delivered.snapshot().contains([drive.mountPath]) }
             if arrived {
                 break
             }
@@ -2558,16 +2560,17 @@ struct MountManagerTests {
         // Real delivery through distnoted, on the main queue. The request is what every
         // copy of the extension posts when it launches. It is posted again while it goes
         // unanswered, for the reason given at the loop of the test
-        // mountingPublishesThroughTheRealNotificationCenter: four posts at most.
+        // mountingPublishesThroughTheRealNotificationCenter: three posts at most, ten
+        // seconds apart.
         var answered = false
-        for _ in 1...4 {
+        for _ in 1...3 {
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
                 object: nil,
                 userInfo: nil,
                 deliverImmediately: true
             )
-            answered = await waitFor(5) { published.snapshot().contains([drive.mountPath]) }
+            answered = await waitFor(10) { published.snapshot().contains([drive.mountPath]) }
             if answered {
                 break
             }
