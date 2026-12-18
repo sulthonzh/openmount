@@ -9,7 +9,7 @@ export LC_ALL=C
 by_otool() { # by_otool <dylib> <symbol> <lines> <out>
   local tries
   for tries in "$2" "_$2"; do
-    xcrun otool -tV -arch arm64 -p "$tries" "$1" > "$T/otool.tmp" 2>&1
+    xcrun otool -tV -p "$tries" "$1" > "$T/otool.tmp" 2>&1
     if [ "$(grep -c -E '^[0-9a-f]{16}' "$T/otool.tmp")" -gt 3 ]; then
       head -n "$3" "$T/otool.tmp" > "$T/$4"
       return 0
@@ -19,7 +19,7 @@ by_otool() { # by_otool <dylib> <symbol> <lines> <out>
 }
 
 by_dyld_info() { # by_dyld_info <dylib> <symbol> <lines> <out>
-  xcrun dyld_info -disassemble -arch arm64 "$1" 2>/dev/null \
+  xcrun dyld_info -disassemble "$1" 2>/dev/null \
     | awk -v want="$2" '$1 == want || $1 == want ":" || $1 == "_" want || $1 == "_" want ":" { found = 1 } found { print; n++ } n >= 2000 { exit }' \
     | head -n "$3" > "$T/$4"
   [ -s "$T/$4" ]

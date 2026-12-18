@@ -33,6 +33,7 @@ struct ExitRule {
         note("case \(name): SURVIVED the idle window (woke \(woke)) after \(seconds) s")
     }
 
+    @MainActor
     static func arm(_ name: String) async {
         let notification = Notification.Name("org.openmount.exitrule")
         switch name {
@@ -70,7 +71,7 @@ struct ExitRule {
             let token = center.addObserver(forName: notification, object: nil, queue: .main) { _ in }
             center.removeObserver(token)
         case "nc-main-observer":
-            kept.append(NotificationCenter.default().addObserver(
+            kept.append(NotificationCenter.default.addObserver(
                 forName: notification, object: nil, queue: .main
             ) { _ in })
         case "runloop-timer":
@@ -126,7 +127,7 @@ struct ExitRule {
                 let deadline = Date().addingTimeInterval(1)
                 while Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
                 note("one poller: its wait ended; from here it waits on a detached task")
-                await background.value
+                _ = await background.value
                 note("one poller: the detached task finished")
             }
         case "two-pollers-one-ends":
@@ -136,7 +137,7 @@ struct ExitRule {
                 let deadline = Date().addingTimeInterval(1)
                 while Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
                 note("two pollers: the first wait ended; the second keeps polling")
-                await background.value
+                _ = await background.value
             }
             Task { @MainActor in
                 while true { try? await Task.sleep(nanoseconds: 200_000_000) }
