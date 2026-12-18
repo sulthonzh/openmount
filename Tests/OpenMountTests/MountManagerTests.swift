@@ -2541,7 +2541,7 @@ struct MountManagerTests {
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
         let ready = Date()
-        print("DNC-PROBE ready | root \(fx.root.lastPathComponent) | epoch \(ready.timeIntervalSince1970)")
+        print("DNC-PROBE ready | root \(fx.root.lastPathComponent) | epoch \(ready.timeIntervalSince1970) | pid \(ProcessInfo.processInfo.processIdentifier)")
 
         await manager.mount(drive)
 
@@ -2587,7 +2587,7 @@ struct MountManagerTests {
 
         // What every copy of the extension posts when it launches.
         let requestPosted = Date()
-        print("DNC2-PROBE request posted | epoch \(requestPosted.timeIntervalSince1970) | phase \(manager.phase(for: drive.id))")
+        print("DNC2-PROBE request posted | epoch \(requestPosted.timeIntervalSince1970) | pid \(ProcessInfo.processInfo.processIdentifier) | phase \(manager.phase(for: drive.id))")
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name(rawValue: FinderSyncBridge.requestWatchedFoldersNotification),
             object: nil,
@@ -2604,6 +2604,48 @@ struct MountManagerTests {
         print("DNC2-PROBE wait ended | answered \(answered) | request seen by the sentinel \(requestSentinel.received.count) time(s), first at \(firstSeen) | publish calls after the request \(publishLog.snapshot().count), last \(lastPublish) | main-queue ticks during the wait \(beat.ticks), largest main-queue gap \(String(format: "%.2f", beat.largestGap)) s | wait took \(waitEnded.timeIntervalSince(requestPosted)) s | phase \(manager.phase(for: drive.id))")
         #expect(answered)
         await manager.unmount(drive)
+    }
+    @MainActor
+    @Test func probeDistributedNotificationLoss() async throws {
+        // Evidence probe (branch test/evidence-dnc-macos-27 only): how many distributed
+        // notifications survive a burst. A name of its own, so only this test's two
+        // observers receive the posts; each carries its number.
+        _ = ProbeWatchdog.shared
+        let name = Notification.Name(rawValue: "org.openmount.app.probeLoss." + UUID().uuidString)
+        let onMain = LockedArray<Int>()
+        let sentinel = ProbeSentinel(name: name)
+        let center = DistributedNotificationCenter.default()
+        let token = center.addObserver(forName: name, object: nil, queue: nil) { note in
+            if let number = note.userInfo?["number"] as? Int {
+                onMain.append(number)
+            }
+        }
+        defer {
+            center.removeObserver(token)
+            sentinel.finish()
+        }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let rounds: [(label: String, posts: Int, pauseNanos: UInt64)] = [
+            ("full speed", 2000, 0),
+            ("one every 2 ms", 1000, 2_000_000),
+            ("one every 20 ms", 200, 20_000_000),
+        ]
+        for round in rounds {
+            onMain.removeAll()
+            let before = sentinel.received.count
+            let started = Date()
+            for number in 0..<round.posts {
+                center.postNotificationName(name, object: nil, userInfo: ["number": number], deliverImmediately: true)
+                if round.pauseNanos > 0 {
+                    try? await Task.sleep(nanoseconds: round.pauseNanos)
+                }
+            }
+            let sending = Date().timeIntervalSince(started)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let arrived = Set(onMain.snapshot())
+            let firstLost = (0..<round.posts).first { !arrived.contains($0) } ?? -1
+            print("LOSS-PROBE pid \(pid) | \(round.label) | \(round.posts) posts in \(String(format: "%.2f", sending)) s | arrived at the main-thread observer \(arrived.count), at the sentinel thread \(sentinel.received.count - before) | lost \(round.posts - arrived.count) | first lost number \(firstLost)")
+        }
     }
     @MainActor
     @Test func handleFinderSyncClickDispatchesAPathAndOnlyLogsWithoutOne() async throws {
@@ -2702,8 +2744,7 @@ private func probeRecord(_ seen: LockedArray<String>, _ observer: String, _ note
 }
 
 // Evidence probe (branch test/evidence-dnc-macos-27 only): the pulse of the main
-// queue for the rest of the process. Whenever the queue is silent for 3 s the
-// main thread is sampled and its frames are printed.
+// queue for the rest of the process. Every silence of 3 s or longer is printed.
 final class ProbeWatchdog: @unchecked Sendable {
     static let shared = ProbeWatchdog()
 
@@ -2711,40 +2752,19 @@ final class ProbeWatchdog: @unchecked Sendable {
 
     private init() {
         let ticks = self.ticks
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("om-dnc-probe-\(ProcessInfo.processInfo.processIdentifier)")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         Task.detached {
-            var sampling = false
+            var silentNow = false
             while true {
                 DispatchQueue.main.async { ticks.append(Date()) }
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard let last = ticks.snapshot().last else { continue }
                 let silent = Date().timeIntervalSince(last)
-                if silent >= 3, !sampling {
-                    sampling = true
-                    let stamp = Int(Date().timeIntervalSince1970)
-                    let output = directory.appendingPathComponent("main-stall-\(stamp).sample.txt").path
-                    print("STALL-PROBE the main queue has been silent for \(Int(silent)) s at epoch \(stamp); sampling the main thread")
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-                    process.arguments = [
-                        String(ProcessInfo.processInfo.processIdentifier), "2", "-mayDie", "-file", output,
-                    ]
-                    process.standardOutput = FileHandle.nullDevice
-                    process.standardError = FileHandle.nullDevice
-                    do {
-                        try process.run()
-                    } catch {
-                        print("STALL-PROBE the sample tool could not start: \(error)")
-                    }
-                    Task.detached {
-                        try? await Task.sleep(nanoseconds: 7_000_000_000)
-                        probePrintMainThread(from: URL(fileURLWithPath: output))
-                    }
+                if silent >= 3, !silentNow {
+                    silentNow = true
+                    print("STALL-PROBE the main queue has been silent for \(Int(silent)) s at epoch \(Int(Date().timeIntervalSince1970))")
                 }
                 if silent < 1 {
-                    sampling = false
+                    silentNow = false
                 }
             }
         }
@@ -2758,34 +2778,6 @@ final class ProbeWatchdog: @unchecked Sendable {
             largest = max(largest, pair.1.timeIntervalSince(pair.0))
         }
         return (window.count, largest)
-    }
-}
-
-// Evidence probe (branch only): prints the main thread's frames from a sample file.
-private func probePrintMainThread(from file: URL) {
-    let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-    guard !text.isEmpty else {
-        print("STALL-PROBE the sample tool produced no file")
-        return
-    }
-    var frames: [String] = []
-    var inMain = false
-    for line in text.components(separatedBy: "\n") {
-        if line.contains("com.apple.main-thread") {
-            inMain = true
-            frames.append(line)
-            continue
-        }
-        if inMain {
-            if line.contains("Thread_") {
-                break
-            }
-            frames.append(line)
-        }
-    }
-    print("STALL-PROBE \(file.lastPathComponent): \(frames.count) main-thread lines")
-    for frame in frames.prefix(36) {
-        print("STALL-PROBE frame \(frame.trimmingCharacters(in: .whitespaces).prefix(180))")
     }
 }
 

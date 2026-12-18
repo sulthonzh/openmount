@@ -2,19 +2,19 @@ name: Distributed notification probe (evidence)
 
 # Evidence branch test/evidence-dnc-macos-27 only, never merged.
 #
-# Run 50342369342 (round 3) gave six samples in which every mount ended
-# mounted and the folder list was already in the test's observer when the
-# mount returned. It also caught a different failure on macOS 27.0.1: the
-# test whose only distributed hop is the app's main-queue observer waited
-# 30 s for an answer that never came. Both tests run on the main actor, so
-# one job that blocks the main thread would explain that failure and the
-# one in the macOS 27 job of run 50319911986.
+# Round 4 (run 50351080806) refuted a blocked main thread: in the one
+# failing sample on macOS 27.0.1 the main queue pulsed 110 times in the
+# 30 s wait with no silence longer than 0.50 s, no fixture cleanup took
+# 2 s, and still the start-up request reached no observer of the process
+# (neither the app's own nor a sentinel thread) and no answer came. The
+# other seven samples of that image and all eight of macOS 26 delivered
+# the same request within 0.2 s.
 #
-# This round measures in both tests, on both images, eight samples each:
-# the pulse of the main queue, a sentinel thread with its own run loop,
-# the start and the end of every fixture cleanup, and the main thread's
-# stack (sample) whenever the queue is silent for 3 s. The job also
-# captures what distnoted logs.
+# This round measures the loss itself: a test with a name of its own
+# posts bursts at three rates and counts what returns on two threads,
+# once alone and once in every suite sample. It also keeps the probes of
+# round 4 without the stack sampler (the sample tool produced no file),
+# and prints what distnoted logged around each lost notification.
 
 on:
   push:
@@ -37,9 +37,12 @@ jobs:
           echo "ProductVersion: $(sw_vers -productVersion)"
           swift --version 2>&1 | head -n 1
           echo "launchd session: $(launchctl managername)"
-          ls -la /usr/bin/sample
+          echo "time zone: $(date +%Z)"
       - name: Build the tests once, so every sample runs the same binary
         run: swift build --build-tests
+      - name: The loss test alone, without the load of the suite
+        run: |
+          swift test --skip-build --filter probeDistributedNotificationLoss 2>&1 | tee "$RUNNER_TEMP/alone.log" | grep -E 'LOSS-PROBE|Test run with|recorded an issue' | cut -c1-700 || true
       - name: distnoted log capture
         run: |
           log stream --predicate 'process == "distnoted"' --level info --style compact > "$RUNNER_TEMP/distnoted.log" 2>&1 &
@@ -48,18 +51,14 @@ jobs:
         run: |
           for i in 1 2 3 4 5 6 7 8; do
             echo "=== sample $i starts at $(date -u +%H:%M:%SZ) ==="
-            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|STALL-PROBE|recorded an issue' | cut -c1-1000 || true
+            swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/suite-$i.log" | grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|recorded an issue' | cut -c1-1000 || true
             echo "=== sample $i ends at $(date -u +%H:%M:%SZ) ==="
           done
-      - name: Stop the capture and show what distnoted logged
+      - name: Stop the capture
         run: |
           kill -INT "$(cat "$RUNNER_TEMP/distnoted.pid")" 2>/dev/null || true
           sleep 3
-          echo "stream lines: $(wc -l < "$RUNNER_TEMP/distnoted.log")"
-          head -n 4 "$RUNNER_TEMP/distnoted.log" | cut -c1-320
-          tail -n 24 "$RUNNER_TEMP/distnoted.log" | cut -c1-320
-          echo "--- log show, last 25 minutes ---"
-          log show --last 25m --predicate 'process == "distnoted"' --info --style compact 2>&1 | tail -n 24 | cut -c1-320
+          echo "distnoted capture: $(wc -l < "$RUNNER_TEMP/distnoted.log") lines"
       - name: What the probes reported
         run: python3 .omo/evidence/dnc-macos-27/analyze.py "$RUNNER_TEMP"
       - name: The job is red when any sample failed
