@@ -356,8 +356,12 @@ struct ExitRule {
                 let popover = NSPopover()
                 kept.append(popover)
                 popover.contentViewController = NSViewController()
-                popover.show(relativeTo: item.button.bounds, of: item.button, preferredEdge: .minY)
-                note("case \(name): the popover was shown")
+                if let button = item.button {
+                    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+                    note("case \(name): the popover was shown")
+                } else {
+                    note("case \(name): the status item has no button")
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     popover.close()
                     note("case \(name): the popover was closed")
@@ -394,7 +398,7 @@ struct ExitRule {
             menu.addItem(quit)
             item.menu = menu
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                item.button.performClick(nil)
+                item.button?.performClick(nil)
                 note("case \(name): performClick returned")
             }
         default:
