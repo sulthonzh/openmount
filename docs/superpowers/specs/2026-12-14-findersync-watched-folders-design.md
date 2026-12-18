@@ -414,9 +414,9 @@ describes this change, not the follow-up.
   it logged `Refresh clicked for <path>`, and the app logged nothing.
 - A sandboxed sender's post without a payload arrives, and so does a post
   whose `object` is a string. Measured with a sandboxed probe bundle, six
-  posts of six arrived with a string in `object`: a plain path, and paths
-  with accents, CJK characters, an emoji, 1,009 characters, an embedded
-  line break, a quote and a backslash. The same sender's post with a
+  posts of six arrived with a string in `object`: paths with accents,
+  CJK characters, an emoji, 1,009 characters, an embedded line break, a
+  quote and a backslash. The same sender's post with a
   `userInfo` was discarded.
 - The test suite could not catch this: its harness is not sandboxed, and a
   payload is delivered there. The click test passed while the click did not

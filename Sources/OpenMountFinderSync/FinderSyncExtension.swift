@@ -132,7 +132,7 @@ class FinderSyncExtension: FIFinderSync, @unchecked Sendable {
     /// measured 2026-12-16 with a sandboxed probe sender). That is why
     /// the click never reached the app while the path travelled as
     /// `userInfo`. A string in `object` passes: measured with the same
-    /// sender for a plain path and for names with accents, CJK
+    /// sender for names with accents, CJK
     /// characters, an emoji, 1,009 characters, an embedded line break,
     /// a quote and a backslash.
     static func postRefreshNotification(path: String) {

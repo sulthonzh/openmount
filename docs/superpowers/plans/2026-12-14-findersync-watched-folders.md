@@ -1645,7 +1645,7 @@ A sandboxed process may not put a `userInfo` payload on a distributed notificati
 
 - The click test listens at the real notification center and now asserts the path in `object` and an empty payload. The no-path test covers what a release that strips the `object` would deliver.
 - `./scripts/test.sh`: 610 tests, 100.0% line coverage, 13 exclusion entries (45 range-lines), no new exclusion.
-- A sandboxed probe bundle on macOS 26.3: six posts of six arrived with a string in `object` (a plain path, and paths with accents, CJK characters, an emoji, 1,009 characters, a line break, a quote and a backslash). The same sender's post with a payload was discarded.
+- A sandboxed probe bundle on macOS 26.3: six posts of six arrived with a string in `object` (paths with accents, CJK characters, an emoji, 1,009 characters, a line break, a quote and a backslash). The same sender's post with a payload was discarded.
 - Manual check on macOS 26.3 from a real install: one click on the item, then the extension logged `Refresh clicked for <drive>` and the app logged `Refresh click for <drive>` five milliseconds later, with no discarded-post record and no failure line.
 
 ## Not yet verified, and one measured limit
