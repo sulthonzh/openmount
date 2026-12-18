@@ -35,7 +35,9 @@ jobs:
           id
           pgrep -lx distnoted || echo "distnoted: not running"
 
+      # A compile error here must not keep the harness step below from running.
       - name: Standalone probe
+        continue-on-error: true
         run: |
           swiftc -swift-version 5 .github/probe/dnc-probe.swift -o "$RUNNER_TEMP/dnc-probe"
           "$RUNNER_TEMP/dnc-probe"

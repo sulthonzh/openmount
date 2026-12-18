@@ -112,11 +112,17 @@ func run(_ cells: [Cell]) {
     let counter = Counter()
     let holder = TokenHolder()
     let name = Notification.Name("org.openmount.probe." + cell.name)
-    let queue = cell.useMainQueue ? DispatchQueue.main : nil
     let payload: [AnyHashable: Any]? = cell.withPayload ? ["folders": ["/Volumes/Probe"]] : nil
-    let register = {
-        holder.token = center.addObserver(forName: name, object: nil, queue: queue) { note in
+    // Written the way the app and its tests write it: `.main` or `nil`, never a typed variable
+    // (on these SDKs the parameter is an OperationQueue, so `.main` is OperationQueue.main).
+    let register: @Sendable () -> Void = {
+        let receive: @Sendable (Notification) -> Void = { note in
             counter.note(hasFolders: note.userInfo?["folders"] != nil)
+        }
+        if cell.useMainQueue {
+            holder.token = center.addObserver(forName: name, object: nil, queue: .main, using: receive)
+        } else {
+            holder.token = center.addObserver(forName: name, object: nil, queue: nil, using: receive)
         }
     }
     (cell.registerOnMain ? DispatchQueue.main : DispatchQueue.global()).async(execute: register)
