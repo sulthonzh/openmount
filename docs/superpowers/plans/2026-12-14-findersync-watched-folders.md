@@ -1561,9 +1561,10 @@ owner has them with the report.
 
 The test on the owner's Mac showed that a click does not reach the app,
 with v0.8.0 as with this change (the spec's Honest limits). The remedy is
-prepared as one commit of its own on top of this branch
-(`fix/findersync-click-path`), with its part of the documents, so that it
-can ship or stay behind on its own. This branch is complete without it.
+prepared as a change of its own on top of this branch
+(`fix/findersync-click-path`): one commit for the code and its tests, and
+commits for its part of the documents, so that it can ship or stay
+behind on its own. This branch is complete without it.
 Whether it ships is the owner's decision. The spec's addendum of
 2026-12-16 is its design.
 
@@ -1656,8 +1657,8 @@ A sandboxed process may not put a `userInfo` payload on a distributed notificati
 
 ### Push and open the pull request (after approval)
 
-After the watched-folders pull request has merged, put this commit on the
-new `main` (`git rebase --onto origin/main
+After the watched-folders pull request has merged, put these commits on
+the new `main` (`git rebase --onto origin/main
 fix/findersync-watched-folders`), run `./scripts/test.sh` again, then:
 
 ```bash

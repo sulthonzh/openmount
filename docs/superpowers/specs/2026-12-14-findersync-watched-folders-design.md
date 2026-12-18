@@ -400,7 +400,7 @@ machine confirm, and then tag `v0.8.1`.
 
 The test on the owner's Mac found that a click does not reach the app (see
 Honest limits). That defect predates this change, and its remedy is not part
-of it. The remedy is one commit of its own, stacked on this change, and it
+of it. The remedy is a change of its own, stacked on this change, and it
 ships as a pull request of its own only on the owner's decision. This
 section is its design. The non-goal "Changing how a click reaches the app"
 describes this change, not the follow-up.
