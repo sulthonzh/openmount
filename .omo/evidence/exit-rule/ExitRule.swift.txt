@@ -1,0 +1,148 @@
+import AppKit
+import Foundation
+
+// What keeps a process whose main function is async alive on this system?
+// Evidence program of branch test/evidence-exit-rule; never merges.
+//
+// One process per case. The case arms something on the main actor, then the main
+// function waits three seconds for a queue of its own, with nothing else to do on
+// the main actor. A process that is still there prints SURVIVED. A process that the
+// system ended prints nothing more and leaves with status 0.
+
+var kept: [Any] = []
+
+func note(_ text: String) {
+    let stamp = String(format: "%.3f", Date().timeIntervalSince1970)
+    print("epoch \(stamp) \(text)")
+    fflush(stdout)
+}
+
+@main
+struct ExitRule {
+    static func main() async {
+        let name = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "idle"
+        let started = Date()
+        await arm(name)
+        note("case \(name): armed; main thread \(Thread.isMainThread); pid \(ProcessInfo.processInfo.processIdentifier)")
+        let woke = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
+                done.resume(returning: true)
+            }
+        }
+        let seconds = String(format: "%.2f", Date().timeIntervalSince(started))
+        note("case \(name): SURVIVED the idle window (woke \(woke)) after \(seconds) s")
+    }
+
+    static func arm(_ name: String) async {
+        let notification = Notification.Name("org.openmount.exitrule")
+        switch name {
+        case "idle":
+            break
+        case "main-sleep-loop":
+            // The shape of the tests' waitFor: a main actor task that sleeps in a loop.
+            Task { @MainActor in
+                while true { try? await Task.sleep(nanoseconds: 250_000_000) }
+            }
+        case "detached-sleep-loop":
+            // The same loop off the main actor: its timers go to the global executor.
+            Task.detached {
+                while true { try? await Task.sleep(nanoseconds: 250_000_000) }
+            }
+        case "async-ticks":
+            // The shape of the evidence watchdog: a block posted to the main queue
+            // four times a second, nothing armed between the posts.
+            Task.detached {
+                while true {
+                    DispatchQueue.main.async { _ = Date() }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+            }
+        case "dnc-main-observer":
+            kept.append(DistributedNotificationCenter.default().addObserver(
+                forName: notification, object: nil, queue: .main
+            ) { _ in })
+        case "dnc-nil-observer":
+            kept.append(DistributedNotificationCenter.default().addObserver(
+                forName: notification, object: nil, queue: nil
+            ) { _ in })
+        case "dnc-main-observer-removed":
+            let center = DistributedNotificationCenter.default()
+            let token = center.addObserver(forName: notification, object: nil, queue: .main) { _ in }
+            center.removeObserver(token)
+        case "nc-main-observer":
+            kept.append(NotificationCenter.default().addObserver(
+                forName: notification, object: nil, queue: .main
+            ) { _ in })
+        case "runloop-timer":
+            kept.append(Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in })
+        case "main-dispatch-timer":
+            let source = DispatchSource.makeTimerSource(queue: .main)
+            source.schedule(deadline: .now() + 1, repeating: 1)
+            source.setEventHandler {}
+            source.resume()
+            kept.append(source)
+        case "main-asyncafter-long":
+            // One armed dispatch_after on the main queue, a minute away.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {}
+        case "main-sleep-long":
+            // One main actor sleep, a minute long.
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        case "nsapplication":
+            _ = NSApplication.shared
+        case "statusbar":
+            _ = NSApplication.shared
+            let item = NSStatusBar.system.statusItem(withLength: 20)
+            kept.append(item)
+        case "runloop-spin":
+            // One turn of the main run loop, as the panel tests of the suite do.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        case "process-running":
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["10"]
+            try? process.run()
+            kept.append(process)
+        case "main-read-source":
+            // A dispatch source that is not a timer, armed on the main queue.
+            var descriptors: [Int32] = [0, 0]
+            let made = descriptors.withUnsafeMutableBytes { raw in
+                pipe(raw.bindMemory(to: Int32.self).baseAddress)
+            }
+            guard made == 0 else {
+                note("case \(name): pipe failed")
+                return
+            }
+            let source = DispatchSource.makeReadSource(fileDescriptor: descriptors[0], queue: .main)
+            source.setEventHandler {}
+            source.resume()
+            kept.append(source)
+            kept.append(descriptors)
+        case "one-poller-ends":
+            // The shape of a sample that ends without a result: the main function
+            // waits on work of another queue, one main actor task polls, and its
+            // wait ends while nothing else on the main actor is armed.
+            let background = Task.detached { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+            Task { @MainActor in
+                let deadline = Date().addingTimeInterval(1)
+                while Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+                note("one poller: its wait ended; from here it waits on a detached task")
+                await background.value
+                note("one poller: the detached task finished")
+            }
+        case "two-pollers-one-ends":
+            // The same, with a second main actor poller that keeps polling.
+            let background = Task.detached { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+            Task { @MainActor in
+                let deadline = Date().addingTimeInterval(1)
+                while Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+                note("two pollers: the first wait ended; the second keeps polling")
+                await background.value
+            }
+            Task { @MainActor in
+                while true { try? await Task.sleep(nanoseconds: 200_000_000) }
+            }
+        default:
+            note("case \(name): unknown")
+        }
+    }
+}

@@ -1,0 +1,72 @@
+name: Exit rule of an async main process (evidence)
+# Evidence branch test/evidence-exit-rule only; never merges. It builds nothing of
+# the package.
+#
+# Why: on the evidence branch test/evidence-dnc-macos-27, full-suite samples of the
+# test change of pull request #124 end with no result line and no error from anyone,
+# 9 of 50 in round 9, against 0 of 50 for the control. The exit hook shows each one
+# leaving through exit() with status 0 from the main thread, under the call that
+# drains the main actor (swift_task_asyncMainDrainQueue). Since Swift 6.2 that drain
+# is MainActor.executor.run(), which on Darwin is dispatch_main().
+#
+# This job measures the rule instead of inferring it. One small program, one process
+# per case: each case arms one thing on the main actor, then the main function waits
+# three seconds for a queue of its own. A process that is still there prints
+# SURVIVED. The cases are the things the test suite has on its main actor: a poll,
+# posted blocks, observers of distributed notifications, a run-loop timer, a
+# dispatch timer, AppKit's application object, a turn of the main run loop, a child
+# process, and the shape of a sample that ends without a result. The job also prints
+# the drain and dispatch_main as the system ships them.
+
+on:
+  push:
+    branches: [test/evidence-exit-rule]
+
+permissions: {}
+
+concurrency:
+  group: exit-rule-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .omo/evidence/exit-rule
+      - name: System and toolchain
+        run: |
+          echo "ProductVersion: $(sw_vers -productVersion)"
+          swift --version 2>&1 | head -n 1
+          echo "cores: $(sysctl -n hw.ncpu) | launchd session: $(launchctl managername)"
+      - name: Build the program
+        run: |
+          cp .omo/evidence/exit-rule/ExitRule.swift.txt "$RUNNER_TEMP/ExitRule.swift"
+          set -o pipefail
+          if ! swiftc "$RUNNER_TEMP/ExitRule.swift" -o "$RUNNER_TEMP/exitrule" > "$RUNNER_TEMP/build.log" 2>&1; then
+            echo "the program did not compile:"
+            head -n 60 "$RUNNER_TEMP/build.log"
+            exit 1
+          fi
+          echo "compiler diagnostics: $(grep -c -E 'warning:|error:' "$RUNNER_TEMP/build.log")"
+          grep -E 'warning:|error:' "$RUNNER_TEMP/build.log" | sed -E 's#^.*/ExitRule.swift:#ExitRule.swift:#' | cut -c1-200 | head -n 30
+          ls -l "$RUNNER_TEMP/exitrule"
+      - name: The matrix, one process per case
+        run: bash .omo/evidence/exit-rule/run-matrix.sh
+      - name: The drain and dispatch_main as the system ships them
+        run: bash .omo/evidence/exit-rule/disasm.sh 70
+      - name: Upload the case logs and the disassembly
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exit-rule-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/case-*.log
+            ${{ runner.temp }}/disasm-*.txt
+          if-no-files-found: warn
