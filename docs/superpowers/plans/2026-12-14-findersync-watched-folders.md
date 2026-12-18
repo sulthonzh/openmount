@@ -1671,7 +1671,7 @@ byte.
 
 ### Open after this change (each is the owner's decision)
 
-- A click on a folder inside a drive waits for the drive's root first:
+- A click on a folder inside an NFS drive waits for its parent first:
   `refreshFolder` refreshes the parent, then the folder. Refreshing the
   clicked folder first would finish most clicks sooner.
 - The limit of 30 s per call: a refresh of a folder inside the 594-entry
