@@ -1,14 +1,16 @@
 name: Distributed notification probe (evidence)
 
-# Evidence branch test/evidence-dnc-macos-27 only, never merged. It measures
-# which observer registrations receive a distributed notification on each
-# macOS runner image, standalone and inside the test harness. The macOS 27
-# job of run 50319911986 failed
-# MountManagerTests.mountingPublishesThroughTheRealNotificationCenter on
-# 2026-12-18: its observer is registered with queue nil, and it did not
-# receive the folders the mount published, while every observer registered
-# with queue .main was served. One run of this workflow shows which cell
-# differs.
+# Evidence branch test/evidence-dnc-macos-27 only, never merged.
+#
+# Run 50331049176 settled the first question: on macOS 27.0.1 all 24
+# standalone cells were delivered and the instrumented test passed in
+# 1.5 s beside three neighbours. The macOS 27 job of run 50319911986
+# failed it only inside the full 610-test suite (43.1 s), and on macOS
+# 26 the same test needs 18.7 s in that suite against about 1 s alone.
+# This run keeps the instrumented test and runs the whole suite on
+# both images, three samples each, so the test's own lines say when
+# the mount returned, in which phase, with which error, and what each
+# observer had received.
 
 on:
   push:
@@ -17,13 +19,13 @@ on:
 permissions: {}
 
 jobs:
-  probe:
+  harness:
     strategy:
       fail-fast: false
       matrix:
         runner: [xcode-27, macos-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -32,20 +34,31 @@ jobs:
           sw_vers
           swift --version 2>&1 | head -n 2
           echo "launchd session: $(launchctl managername)"
-          id
-          pgrep -lx distnoted || echo "distnoted: not running"
 
-      # A compile error here must not keep the harness step below from running.
-      - name: Standalone probe
+      - name: Build
+        run: swift build
+
+      # Each suite run is a sample. A red sample is the measurement, not a
+      # reason to skip the next one.
+      - name: Full suite, swift test, sample 1
+        continue-on-error: true
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/suite-1.log"
+
+      - name: Full suite, swift test, sample 2
+        continue-on-error: true
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/suite-2.log"
+
+      - name: Release build and coverage batches, sample 3
         continue-on-error: true
         run: |
-          swiftc -swift-version 5 .github/probe/dnc-probe.swift -o "$RUNNER_TEMP/dnc-probe"
-          "$RUNNER_TEMP/dnc-probe"
+          ./scripts/build.sh release
+          ./scripts/test.sh 2>&1 | tee "$RUNNER_TEMP/suite-3.log"
 
-      # Expected to be red on macOS 27 until the cause is known: the
-      # instrumented test on this branch prints one DNC-PROBE line that
-      # says which of its two observers was served.
-      - name: In the test harness
+      - name: What the instrumented test reported
+        if: always()
         run: |
-          swift build
-          swift test --filter 'mountingPublishesThroughTheRealNotificationCenter|theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives|postCarriesTheFolderListThroughTheNotificationCenter|watchedFoldersPostedByTheAppAreRegistered'
+          for f in "$RUNNER_TEMP"/suite-*.log; do
+            [ -f "$f" ] || continue
+            echo "=== $(basename "$f") ==="
+            grep -E 'DNC-PROBE|Test mountingPublishesThroughTheRealNotificationCenter\(\) (started|passed|failed)|Test run with' "$f"
+          done

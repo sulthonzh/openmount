@@ -2533,12 +2533,18 @@ struct MountManagerTests {
         let (manager, rclone, store) = makeHarness(fx, mountPath: drive.mountPath)
         await rclone.updateBinary(fx.root.appendingPathComponent("fake-bin/rclone"))
         store.upsert(drive)
+        let ready = Date()
+        print("DNC-PROBE ready | root \(fx.root.path) | epoch \(ready.timeIntervalSince1970)")
 
         await manager.mount(drive)
 
+        let mountReturned = Date()
+        let runtime = manager.runtime(for: drive.id)
+        print("DNC-PROBE mount returned | after \(mountReturned.timeIntervalSince(ready)) s | epoch \(mountReturned.timeIntervalSince1970) | phase \(manager.phase(for: drive.id)) | lastError \(String(describing: runtime.lastError)) | pid \(String(describing: runtime.pid)) | logTail \(runtime.logTail.suffix(8)) | nil-queue lists \(delivered.snapshot()) | main-queue lists \(deliveredOnMain.snapshot()) | seen \(seen.snapshot())")
+
         let arrived = await waitFor(30) { delivered.snapshot().contains([drive.mountPath]) }
         let arrivedOnMain = deliveredOnMain.snapshot().contains([drive.mountPath])
-        print("DNC-PROBE mount path \(drive.mountPath) | phase \(manager.phase(for: drive.id)) | nil-queue observer arrived \(arrived) | main-queue observer arrived \(arrivedOnMain) | seen \(seen.snapshot())")
+        print("DNC-PROBE wait ended | nil-queue observer arrived \(arrived) | main-queue observer arrived \(arrivedOnMain) | phase \(manager.phase(for: drive.id)) | nil-queue lists \(delivered.snapshot()) | main-queue lists \(deliveredOnMain.snapshot()) | seen \(seen.snapshot())")
         #expect(arrived)
         await manager.unmount(drive)
     }
