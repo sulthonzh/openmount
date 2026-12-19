@@ -48,6 +48,12 @@
 #                            stop of the main run loop can be sent from any thread (run
 #                            50424051726: the hit came from the detached task).
 #   by_name=yes              also set every breakpoint the way the debugger looks it up
+# The thread of the drain (round 11). The thread whose return from the base run loop ends the
+# process is found by its stack (it names swift_task_asyncMainDrainQueue), never by its queue
+# label: in round 10 the label com.apple.main-thread was carried by six or seven threads of
+# one process, and the thread the tracer took for the main thread never hit a breakpoint. At
+# every stop the tracer prints the stack of the thread of the drain and lists the other
+# threads that are inside a run loop at that moment.
 import json
 import lldb
 import os
@@ -174,6 +180,75 @@ def main_thread(process):
     return None
 
 
+DRAIN = "asyncMainDrain"
+LOOP = "__CFRunLoopRun"
+# Frames at the top of a thread that waits for work of its own: such a thread is not inside a
+# run loop, so its stack is not unwound further.
+IDLE = ("__workq_kernreturn", "__semwait_signal", "kevent", "__select", "__psynch_cvwait", "__ulock_wait",
+        "__psynch_mutexwait", "sigsuspend", "semaphore_wait_trap", "__wait4", "__recvfrom", "__accept",
+        "__psynch_rw_rdlock", "__psynch_rw_wrlock")
+
+
+def names(thread, count, first=0):
+    """The names of a thread's frames from frame first on, at most count of them. Only the
+    frames asked for are unwound."""
+    out = []
+    index = first
+    while len(out) < count:
+        frame = thread.GetFrameAtIndex(index)
+        if not frame.IsValid():
+            break
+        out.append(frame.GetFunctionName() or "?")
+        index += 1
+    return out
+
+
+def base_thread(process):
+    """The thread that runs the drain of the async main: the thread whose stack names
+    swift_task_asyncMainDrainQueue. Its return from the base run loop ends the process. A
+    queue label does not identify it (round 10: in each of 40 samples six or seven threads
+    sent stops of the main run loop, the label com.apple.main-thread was read on most of
+    them, and it was empty on one read of a thread that carried it on the next), so its stack
+    does. Returns the thread and the depth of the frame that names the drain, or (None, -1).
+    The stacks are searched in three widths, since frames that are unwound once stay unwound."""
+    for width in (24, 96, 4000):
+        for index in range(process.GetNumThreads()):
+            thread = process.GetThreadAtIndex(index)
+            if not thread.IsValid():
+                continue
+            for depth, name in enumerate(names(thread, width)):
+                if DRAIN in name:
+                    return thread, depth
+    return None, -1
+
+
+def loop_threads(process, hitting, limit=8):
+    """A count, then one line for each other thread that is inside a run loop at this moment:
+    its index, its queue label, and what runs that loop (the frames under __CFRunLoopRun).
+    Several threads can be inside the main run loop at once (round 10)."""
+    lines = []
+    inside = 0
+    for index in range(process.GetNumThreads()):
+        thread = process.GetThreadAtIndex(index)
+        if not thread.IsValid() or thread.GetThreadID() == hitting.GetThreadID():
+            continue
+        top = names(thread, 2)
+        if not top or any(mark in name for name in top for mark in IDLE):
+            continue
+        frames = names(thread, 60)
+        for depth, name in enumerate(frames):
+            if LOOP in name:
+                inside += 1
+                if len(lines) < limit:
+                    below = frames[depth + 1:depth + 6]
+                    lines.append("      thread %d index %d queue %s is inside a run loop (frame %d), run by: %s" % (
+                        thread.GetThreadID(), thread.GetIndexID(), thread.GetQueueName() or "?", depth,
+                        " <- ".join(part[:64] for part in below) or "the bottom of its stack"))
+                break
+    lines.insert(0, "      other threads inside a run loop at that moment: %d" % inside)
+    return lines
+
+
 def report(process, thread, kind, label):
     number = S["hits"].get(kind, 0) + 1
     S["hits"][kind] = number
@@ -190,12 +265,14 @@ def report(process, thread, kind, label):
     if kind != "run" or number <= FULL_RUN_HITS:
         for line in stack(thread, FRAMES[kind]):
             log(line)
-    if kind == "stop" and not is_main(thread):
-        other = main_thread(process)
-        if other is not None and other.GetIndexID() != thread.GetIndexID():
-            log("      the main thread at that moment:")
-            for line in stack(other, 30):
+    if kind == "stop":
+        base = process.GetThreadByID(S["base_tid"]) if S.get("base_tid") else main_thread(process)
+        if base is not None and base.IsValid() and base.GetThreadID() != thread.GetThreadID():
+            log("      the thread of the drain at that moment:")
+            for line in stack(base, 30):
                 log(line)
+        for line in loop_threads(process, thread):
+            log(line)
     if number == LIMIT[kind]:
         for breakpoint in S["breakpoints"].get(kind, []):
             breakpoint.SetEnabled(False)
@@ -235,7 +312,17 @@ def arm(symbols, main_loop, config):
         if config.get("by_name") == "yes" and theirs:
             add_breakpoint(target.BreakpointCreateByName("^%s$" % name), name, kind, "set by name")
     if only:
-        main = main_thread(S["process"])
+        main, depth = base_thread(S["process"])
+        how = "its stack names the drain of the async main at frame %d" % depth if main is not None else ""
+        if main is None:
+            main = main_thread(S["process"])
+            how = "no stack names the drain of the async main; it is the first thread with the label of the main queue, or index 1"
+        S["base_tid"] = main.GetThreadID() if main is not None else None
+        if main is not None:
+            log("TRACE the thread of the drain: thread %d index %d queue %s; %s; its top frames:" % (
+                main.GetThreadID(), main.GetIndexID(), main.GetQueueName() or "?", how))
+            for line in stack(main, 16):
+                log(line)
         runs = S["breakpoints"].get("run", [])
         if main is not None and runs:
             tid = main.GetThreadID()
@@ -342,7 +429,7 @@ def session():
     config = load_config(path)
     debugger = lldb.debugger
     S.clear()
-    S.update({"target": None, "process": None, "breakpoints": {}, "at": {}, "hits": {}, "main_loop": None})
+    S.update({"target": None, "process": None, "breakpoints": {}, "at": {}, "hits": {}, "main_loop": None, "base_tid": None})
     debugger.SetAsync(True)
     started = time.time()
     ok = True

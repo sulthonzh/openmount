@@ -27,6 +27,12 @@ mkdir -p "$OUT"
 sudo DevToolsSecurity -enable >/dev/null 2>&1 || true
 xcrun lldb --version 2>&1 | head -n 1
 cap=600
+# A sample that does not end is bounded (round 11): after the watchdog killed the helper, the
+# script waits for swift test to return for two more minutes, then removes what the sample
+# left behind (a fixture process that inherited the output pipe keeps the pipeline open), and
+# kills the pipeline two minutes after that. A debugger that has not left a minute after swift
+# test returned is sampled (stuck-<n>.lldb.txt) and then stopped by hand.
+
 ESC=$'\x1b'
 
 for i in $(seq 1 "$count"); do
@@ -34,10 +40,11 @@ for i in $(seq 1 "$count"); do
   trace="$OUT/lldb-$i.log"
   cfg="$OUT/session-$i.cfg"
   over="$OUT/sample-$i.over"
+  mark="$OUT/done-$i"
   filter=""
   if [ "$mode" = alone ]; then filter=" --filter ExclusionChallengeTests"; fi
   printf 'symbol_log=%s\nattach_pid_from_log=yes\nmax_wait=120\nretry=2\nfirst_wait=1\nmain_loop_only=yes\n' "$log" > "$cfg"
-  rm -f "$over" "$OUT/exit-$i.log"
+  rm -f "$over" "$OUT/exit-$i.log" "$mark"
   began=$(date -u +%s)
   echo "=== $mode sample $i starts at $(date -u +%H:%M:%SZ) ==="
   # Every setting here is one that both systems have: a command that fails ends the batch,
@@ -51,7 +58,7 @@ for i in $(seq 1 "$count"); do
     -o 'script stoptracer.session()' > "$trace" 2>&1 &
   debugger=$!
   sleep 0.5
-  { OM_EXIT_PROBE_LOG="$OUT/exit-$i.log" swift test --skip-build $filter 2>&1; echo "SWIFT-TEST-EXIT $?"; } \
+  { OM_EXIT_PROBE_LOG="$OUT/exit-$i.log" swift test --skip-build $filter 2>&1; echo "SWIFT-TEST-EXIT $?"; touch "$mark"; } \
     | python3 -u "$HERE/stamp.py" > "$log" 2>&1 &
   runner=$!
   ( for _ in $(seq 1 $((cap * 2))); do
@@ -61,7 +68,24 @@ for i in $(seq 1 "$count"); do
     echo "WATCHDOG $mode sample $i was still running after $cap s; the helper is killed"
     pkill -9 -f swiftpm-testing-helper 2>/dev/null ) &
   watchdog=$!
-  wait "$runner"
+  # swift test returns by itself, or after the watchdog killed the helper. A return that does
+  # not come is bounded (measured on macOS 26, round 10: the job stood for two and a half hours
+  # after its watchdog): 120 s after the watchdog fired, what the sample left behind is
+  # removed, since a fixture process that inherited the output pipe keeps the pipeline open;
+  # four minutes after the watchdog, the pipeline is killed.
+  waited=0
+  while [ ! -e "$mark" ] && [ "$waited" -lt $((cap * 2 + 480)) ]; do
+    sleep 0.5
+    waited=$((waited + 1))
+    if [ "$waited" -eq $((cap * 2 + 240)) ]; then
+      echo "TRACE $mode sample $i: swift test did not return 120 s after the watchdog fired; what the sample left behind is removed"
+      bash "$HERE/leftovers.sh" clear
+    fi
+  done
+  if [ ! -e "$mark" ]; then
+    echo "TRACE $mode sample $i: swift test was still running four minutes after the watchdog fired; the pipeline is killed"
+    kill -9 "$runner" 2>/dev/null
+  fi
   touch "$over"
   kill "$watchdog" 2>/dev/null
   wait "$watchdog" 2>/dev/null
@@ -70,8 +94,26 @@ for i in $(seq 1 "$count"); do
     sleep 0.5
   done
   if kill -0 "$debugger" 2>/dev/null; then
+    # Where the debugger stood: the stacks of its threads, taken before it is stopped. A
+    # debugger that has not left is one stuck in a single call. The sampling is bounded like
+    # everything else here, since it may wait for a permission that a runner cannot give.
+    sample "$debugger" 2 -file "$OUT/stuck-$i.lldb.txt" >/dev/null 2>&1 &
+    sampler=$!
+    for _ in $(seq 1 30); do
+      kill -0 "$sampler" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -9 "$sampler" 2>/dev/null
     kill "$debugger" 2>/dev/null
-    echo "the debugger had not left 60 s after swift test returned; it was stopped by hand"
+    for _ in $(seq 1 20); do
+      kill -0 "$debugger" 2>/dev/null || break
+      sleep 0.5
+    done
+    if kill -0 "$debugger" 2>/dev/null; then
+      pkill -9 -P "$debugger" 2>/dev/null
+      kill -9 "$debugger" 2>/dev/null
+    fi
+    echo "the debugger had not left 60 s after swift test returned; where it stood is in stuck-$i.lldb.txt, and it was stopped by hand"
   fi
   wait "$debugger" 2>/dev/null
   results=$(grep -c 'Test run with' "$log" || true)

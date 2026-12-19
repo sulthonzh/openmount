@@ -1,0 +1,103 @@
+name: The stop of the main run loop, traced on the file that dies (evidence)
+# Evidence branch test/evidence-dnc-macos-27 only; never merges.
+#
+# Round 10 traced the suite of the head of pull request #124 on macOS 27 with the debugger
+# attached: 40 samples, 40 armed, all 40 with a result, 376 hits of a stop function of the main
+# run loop. Every hit was sent from the main thread from inside a nested run loop, by one of
+# three test actions: the creation of an NSOpenPanel (HIServices HIRunLoopSemaphore, the wait
+# of -[NSSavePanel _initBridgeAndStuff]), a click on a status item button (HIToolbox
+# RunCurrentEventLoopInMode), and the drainMainRunLoop of the menu bar controller tests
+# (-[NSRunLoop runMode:beforeDate:]). So a stop of the main run loop is normal traffic in a
+# living suite; a sample dies only when such a stop runs while the base run loop is the
+# innermost one. No dead sample has been traced yet.
+#
+# This run traces a file that is known to die: the file of round 9's pr variant, which is the
+# file of the pull request with a probe test added (probeDistributedNotificationLoss). With
+# that file swift test samples ended without a result in 4 of 20 on macOS 26 and 5 of 30 on
+# macOS 27 (round 9); with the file of main 0 of 20 and 0 of 30. The job restores that file
+# byte for byte, keeps the test support file with the probes of round 10 (the exit probe, the
+# lines with the addresses the process resolves, and the guard, not armed), and runs the trace
+# of round 10 on the whole suite. In a sample that prints no result, the last hit of a stop
+# function before the hit at exit, with the stack of the main thread at that moment, is what
+# this run is for.
+#
+# Only the macOS 27 image. In round 10 the macOS 26 leg of the trace armed its first
+# whole-suite sample, hit one stop, and the job then stood for two and a half hours without a
+# second sample. The wrapper now bounds such a sample and samples a stuck debugger; that leg
+# runs again when a macOS runner is free for it.
+#
+# The job is red when the tracer traced less than half of the samples. Deaths are the
+# measurement, not a failure.
+
+on:
+  push:
+    branches: [test/evidence-dnc-macos-27]
+    paths:
+      - .github/workflows/dnc-trace9.yml
+      - .omo/evidence/dnc-macos-27/trace.sh
+      - .omo/evidence/dnc-macos-27/stoptracer.py
+      - .omo/evidence/dnc-macos-27/dump-path.sh
+      - .omo/evidence/dnc-macos-27/stamp.py
+      - .omo/evidence/dnc-macos-27/leftovers.sh
+      - .omo/evidence/dnc-macos-27/variants/**
+
+permissions: {}
+
+jobs:
+  trace9:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: System and session
+        run: |
+          echo "ProductVersion: $(sw_vers -productVersion)"
+          swift --version 2>&1 | head -n 1
+          echo "launchd session: $(launchctl managername)"
+          echo "cores: $(sysctl -n hw.ncpu) | memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB"
+      - name: The test file is that of round 9's pr variant, byte for byte
+        run: |
+          V=.omo/evidence/dnc-macos-27/variants
+          cp "$V/MountManagerTests.round9pr.swift" Tests/OpenMountTests/MountManagerTests.swift
+          f=Tests/OpenMountTests/MountManagerTests.swift
+          echo "waits of 10 s $(grep -c 'waitFor(10) {' "$f") | waits of 30 s $(grep -c 'waitFor(30)' "$f") | mount-again loops $(grep -c 'for attempt in 1...3 {' "$f") | probe tests $(grep -c 'probeDistributedNotificationLoss' "$f")"
+          echo "probes in the fixture: exit $(grep -c 'ExitProbe.arm()' Tests/OpenMountTests/support/Fixtures.swift), symbols $(grep -c 'StopTrace.noteSymbols()' Tests/OpenMountTests/support/Fixtures.swift), guard $(grep -c 'MainRunLoopKeeper.arm()' Tests/OpenMountTests/support/Fixtures.swift)"
+          got=$(shasum -a 256 "$f" | cut -c1-64)
+          want=$(cut -c1-64 "$V/MountManagerTests.round9pr.sha256")
+          echo "sha256 of the test file: $got | expected: $want"
+          [ "$got" = "$want" ]
+      - name: Build the tests once, so every sample runs the same binary
+        run: swift build --build-tests
+      - name: The whole suite, traced
+        env:
+          NSUNBUFFEREDIO: YES
+          SAMPLES: '40'
+        run: bash .omo/evidence/dnc-macos-27/trace.sh full "$SAMPLES" 2>&1 | tee "$RUNNER_TEMP/trace-full-output.txt"
+      - name: Keep the traces and the sample logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trace9-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/trace-full/*
+          retention-days: 14
+      - name: The job is red when the tracer traced less than half of the samples
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/trace-full-output.txt"
+          if [ -f "$f" ]; then
+            all=$(grep -c '^TRACE-SUMMARY full' "$f" || true)
+            traced=$(grep -c -E '^TRACE-SUMMARY full sample [0-9]+:.* session armed 1 ' "$f" || true)
+            echo "samples $all | traced $traced"
+            if [ "$all" = 0 ] || [ "$traced" -lt $((all / 2)) ]; then
+              echo "the tracer traced too few samples"
+              exit 1
+            fi
+          else
+            echo "the whole-suite step left no output"
+            exit 1
+          fi
