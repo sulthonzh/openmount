@@ -20,7 +20,9 @@ xcrun lldb --version 2>&1 | head -n 1
 
 # session <name> <launch|attach> <case> <first wait in seconds>
 session() {
-  local name="$1" mode="$2" case_name="$3" wait="$4" cfg="$A/$name.cfg" debugger i
+  # Two statements: bash 3.2 expands every value of one local line before it assigns.
+  local name="$1" mode="$2" case_name="$3" wait="$4" debugger i
+  local cfg="$A/$name.cfg"
   {
     echo "symbol_log=$A/$name-target.log"
     echo "first_wait=$wait"

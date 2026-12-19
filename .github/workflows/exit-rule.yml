@@ -72,9 +72,6 @@ jobs:
       - name: Can the debugger watch the stop in this runner?
         if: always()
         run: bash .omo/evidence/exit-rule/lldb-check.sh
-      - name: Does a breakpoint hit at the address the process reports?
-        if: always()
-        run: bash .omo/evidence/exit-rule/tracer-check.sh
       - name: Upload the case logs and the disassembly
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,6 +82,40 @@ jobs:
             ${{ runner.temp }}/disasm-*.txt
             ${{ runner.temp }}/lldb-*.log
             ${{ runner.temp }}/attach-target.log
+          if-no-files-found: warn
+
+  tracer:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .omo/evidence/exit-rule
+      - name: System and toolchain
+        run: |
+          echo "ProductVersion: $(sw_vers -productVersion)"
+          swift --version 2>&1 | head -n 1
+      - name: Build the program
+        run: |
+          cp .omo/evidence/exit-rule/ExitRule.swift.txt "$RUNNER_TEMP/ExitRule.swift"
+          if ! swiftc -parse-as-library "$RUNNER_TEMP/ExitRule.swift" -o "$RUNNER_TEMP/exitrule" > "$RUNNER_TEMP/build.log" 2>&1; then
+            echo "the program did not compile:"
+            head -n 40 "$RUNNER_TEMP/build.log"
+            exit 1
+          fi
+          echo "built: $(ls -l "$RUNNER_TEMP/exitrule" | awk '{print $5}') bytes"
+      - name: Does a breakpoint hit at the address the process reports?
+        run: bash .omo/evidence/exit-rule/tracer-check.sh
+      - name: Keep the files of the check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracer-${{ matrix.runner }}
+          path: |
             ${{ runner.temp }}/tracer-check/*
           if-no-files-found: warn
 
