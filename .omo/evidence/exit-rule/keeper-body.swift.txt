@@ -2,52 +2,59 @@
 /// moment the main run loop returns: on Apple platforms the run() of the main executor is
 /// CFRunLoopRun() whenever CoreFoundation is loaded (measured, run 50414787439), and a base
 /// run loop on the main thread returns only when it is stopped. A natural end never stops
-/// the loop: exit() is called from the task itself (measured, run 50421941524). This guard
-/// counts the run loops of the main thread that run in the default mode, the mode of the
-/// base run loop. When the count says the last one returned, it installs an observer for
-/// the run loops that start from then on, runs the main run loop again, and reports the
-/// moment through keeperNote. A fresh observer is needed for every re-entry: the run loop
-/// collects the observers of a mode before it calls them and skips an observer that is
-/// firing (CFRunLoop.c, __CFRunLoopDoObservers), so an observer cannot see the end of a
-/// run loop it started itself. The observer joins the default mode by name: added to the
-/// common modes only, it joins no mode until some framework makes a mode common
-/// (CFRunLoop.c, CFRunLoopAddObserver). It writes down through traceNote every entry and
-/// exit it is told of, and once the stack of the first moment at which it acts.
+/// the loop: exit() is called from the main task itself (measured, runs 50421941524 and
+/// 50424051726). So whenever the base run loop of the main thread returns, it returns too
+/// early, and running it again is all the process needs: the run loop services the main
+/// queue, and the real end comes through exit() from the main task.
+/// This guard adds one observer to the default mode of the main run loop, the mode the base
+/// run loop runs in. The base run loop is the one that returns with no other run loop
+/// invocation under it: its return callback stands directly on the invocation that
+/// CFRunLoopRun() made, so its stack names exactly one run loop invocation. The return of a
+/// nested run loop names two or more and needs nothing: a stop that ends a nested run loop
+/// with content of its own does not reach the base run loop (measured, run 50417657411).
+/// The guard keeps nothing between two calls and does not use the entry callbacks: run
+/// 50424051726 showed a guard told of one entry a millisecond after it was installed in the
+/// base run loop, and never of the return that matches it.
+/// When the base run loop returns, the guard runs it again, and again each time it returns,
+/// and reports every return through keeperNote. Through traceNote it reports every return
+/// of a run loop of the default mode with the number of invocations on the stack, and once
+/// the stack of the moment at which it acts.
 enum MainRunLoopKeeper {
-    private static var reentries = 0
+    private static var returns = 0
     private static var dumped = false
+    private static var nameless = false
 
-    /// Counts, from now on, the run loops of the main thread that run in the default mode.
-    /// `depth` is the number of them that were running already: 1 for the base run loop
-    /// of the drain, which was running before the first observer was installed.
-    static func watch(depth start: Int) {
-        var depth = start
+    static func install() {
         let observer = CFRunLoopObserverCreateWithHandler(
-            kCFAllocatorDefault, CFRunLoopActivity.allActivities.rawValue, true, 0
+            kCFAllocatorDefault, CFRunLoopActivity.exit.rawValue, true, 0
         ) { _, activity in
-            switch activity {
-            case .entry:
-                depth += 1
-                MainRunLoopKeeper.traceNote("a run loop of the main thread entered; \(depth) running")
-            case .exit:
-                depth -= 1
-                MainRunLoopKeeper.traceNote("a run loop of the main thread left; \(depth) running")
-                if depth <= 0 {
-                    MainRunLoopKeeper.dumpStackOnce()
-                    depth = 0
-                    reentries += 1
-                    MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch "
-                        + String(format: "%.3f", Date().timeIntervalSince1970)
-                        + "; running it again (re-entry \(reentries))")
-                    MainRunLoopKeeper.watch(depth: 0)
-                    CFRunLoopRun()
-                }
-            default:
-                break
+            guard activity == .exit else { return }
+            let under = runLoopInvocationsOnTheStack()
+            MainRunLoopKeeper.traceNote(
+                "a run loop of the default mode of the main thread returned; its stack names \(under) run loop invocation(s)"
+            )
+            if under == 0 && !nameless {
+                nameless = true
+                MainRunLoopKeeper.keeperNote("the stack names no run loop invocation; the guard cannot tell the base run loop from a nested one")
+            }
+            guard under == 1 else { return }
+            MainRunLoopKeeper.dumpStackOnce()
+            MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch " + stamp())
+            while true {
+                CFRunLoopRun()
+                returns += 1
+                MainRunLoopKeeper.keeperNote("the main run loop returned again at epoch " + stamp() + "; running it once more (return \(returns))")
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    /// The run loop invocations on the stack of the main thread: one for the base run loop
+    /// of the drain, one more for every run loop nested in it. The frames are named by the
+    /// symbolicator of Thread.callStackSymbols, which gives the private name
+    /// _CFRunLoopRunSpecificWithOptions on macOS 26 and 27 (measured, run 50424051726).
+    private static func runLoopInvocationsOnTheStack() -> Int {
+        Thread.callStackSymbols.filter { $0.contains("RunLoopRunSpecific") }.count
     }
 
     private static func dumpStackOnce() {
@@ -56,6 +63,10 @@ enum MainRunLoopKeeper {
         for line in Thread.callStackSymbols.prefix(48) {
             MainRunLoopKeeper.traceNote("stack " + line)
         }
+    }
+
+    private static func stamp() -> String {
+        String(format: "%.3f", Date().timeIntervalSince1970)
     }
 
     // WRAPPERS

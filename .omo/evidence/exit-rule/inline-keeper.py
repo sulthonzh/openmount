@@ -9,11 +9,7 @@ Idempotent. Evidence of branch test/evidence-exit-rule; never merges.
 """
 import sys
 
-WRAPPERS = """    static func install() {
-        watch(depth: 1)
-    }
-
-    private static func keeperNote(_ text: String) {
+WRAPPERS = """    private static func keeperNote(_ text: String) {
         note("keeper: " + text)
     }
 
