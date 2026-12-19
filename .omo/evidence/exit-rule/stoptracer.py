@@ -68,6 +68,12 @@ MAIN = re.compile(r"STOP-TRACE-MAINLOOP=(0x[0-9a-fA-F]+)")
 PID = re.compile(r"STOP-TRACE-PID=(\d+)")
 END_STATES = (lldb.eStateExited, lldb.eStateDetached, lldb.eStateInvalid)
 STOP_STATES = (lldb.eStateStopped, lldb.eStateCrashed, lldb.eStateSuspended)
+STATE_NAMES = {
+    lldb.eStateInvalid: "invalid", lldb.eStateUnloaded: "unloaded", lldb.eStateConnected: "connected",
+    lldb.eStateAttaching: "attaching", lldb.eStateLaunching: "launching", lldb.eStateStopped: "stopped",
+    lldb.eStateRunning: "running", lldb.eStateStepping: "stepping", lldb.eStateCrashed: "crashed",
+    lldb.eStateDetached: "detached", lldb.eStateExited: "exited", lldb.eStateSuspended: "suspended",
+}
 
 S = {}
 
@@ -274,11 +280,21 @@ def run_command(debugger, command):
     return True
 
 
-def continue_process(process, listener, event):
+def pump(listener):
+    """Takes every event that is waiting and lets go of it at once. The debugger brings the
+    public state of a process up to date only when the event that carries it is released;
+    an event kept in a variable leaves the state one event behind (measured, run
+    50421941524: a stop was followed by its exit three seconds later, the whole deadline)."""
+    event = lldb.SBEvent()
+    while listener.WaitForEvent(0, event):
+        pass
+
+
+def continue_process(process, listener):
     process.Continue()
     deadline = time.time() + 3.0
     while process.GetState() in STOP_STATES and time.time() < deadline:
-        listener.WaitForEvent(0, event)
+        pump(listener)
         time.sleep(0.005)
 
 
@@ -338,7 +354,6 @@ def session():
         process.GetProcessID(), target.GetExecutable().GetFilename() or "?", time.time()))
 
     listener = debugger.GetListener()
-    event = lldb.SBEvent()
     state = {"armed": False, "next": time.time() + config["first_wait"]}
     while True:
         status = process.GetState()
@@ -347,10 +362,10 @@ def session():
                 handle_stop(process, config, state)
             except Exception:
                 log("TRACE error while the process was stopped:\n" + traceback.format_exc())
-            continue_process(process, listener, event)
+            continue_process(process, listener)
         elif status in END_STATES:
             log("TRACE the process ended at epoch %.3f (%s, status %s) after %.2f s; hits: %s" % (
-                time.time(), lldb.SBDebugger.StateAsString(status), process.GetExitStatus(),
+                time.time(), STATE_NAMES.get(status, str(status)), process.GetExitStatus(),
                 time.time() - started, sorted(S["hits"].items())))
             for kind in KINDS:
                 for breakpoint in S["breakpoints"].get(kind, []):
@@ -367,7 +382,7 @@ def session():
                 log("TRACE interrupting the process at epoch %.3f to read its symbol lines" % time.time())
                 process.SendAsyncInterrupt()
                 state["next"] = time.time() + config["retry"]
-        listener.WaitForEvent(0, event)
+        pump(listener)
         time.sleep(0.02)
 
 

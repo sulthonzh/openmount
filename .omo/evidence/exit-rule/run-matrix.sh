@@ -26,7 +26,7 @@ for c in $CASES; do
   if grep -q SURVIVED "$log"; then
     survived=$((survived + 1))
   fi
-  echo "CASE $c: $how | keeper lines $(grep -c 'keeper:' "$log")"
+  echo "CASE $c: $how | keeper lines $(grep -c 'keeper: the main run loop returned' "$log")"
   sed -E 's/^/      /' "$log" | cut -c1-240
 done
 echo "SUMMARY survived $survived of $(echo "$CASES" | wc -w | tr -d ' ')"

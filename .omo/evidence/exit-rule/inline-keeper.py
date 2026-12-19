@@ -16,6 +16,10 @@ WRAPPERS = """    static func install() {
     private static func keeperNote(_ text: String) {
         note("keeper: " + text)
     }
+
+    private static func traceNote(_ text: String) {
+        note("keeper-trace " + text)
+    }
 """
 
 

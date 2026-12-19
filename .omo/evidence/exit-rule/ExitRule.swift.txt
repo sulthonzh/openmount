@@ -65,6 +65,12 @@ var stopDelay: UInt64 {
     return UInt64((Double(text) ?? 1) * 1_000_000_000)
 }
 
+// How long the idle window of a case lasts: three seconds, unless EXITRULE_IDLE_DELAY names
+// another number of seconds (the tracer check gives the debugger time to attach).
+var idleDelay: Double {
+    Double(ProcessInfo.processInfo.environment["EXITRULE_IDLE_DELAY"] ?? "3") ?? 3
+}
+
 // The exit hook: the stack of the thread that calls exit(), innermost frame first.
 func armExitNote() {
     atexit {
@@ -81,23 +87,23 @@ func armExitNote() {
 /// The guard of the main run loop. The drain of an async main process ends the process the
 /// moment the main run loop returns: on Apple platforms the run() of the main executor is
 /// CFRunLoopRun() whenever CoreFoundation is loaded (measured, run 50414787439), and a base
-/// run loop on the main thread returns only when it is stopped. This guard counts the run
-/// loops of the main thread that run in a common mode. When the innermost of them returns,
-/// it installs an observer for the run loops that start from then on, runs the main run
-/// loop again, and reports the moment through keeperNote. A fresh observer is needed for
-/// every re-entry: CoreFoundation skips an observer for as long as its callback has not
-/// returned, so one observer cannot see the end of a run loop it started itself (measured
-/// in the same run: the first version survived one stop and not two). Before it acts, the
-/// guard counts the CFRunLoopRunSpecific frames on the stack: one for the base run loop
-/// and one for every re-entry. More means a run loop nested under the innermost one has
-/// returned, and the count was off, which happens when the guard was installed inside a
-/// nested run loop; then only the count is corrected.
+/// run loop on the main thread returns only when it is stopped. A natural end never stops
+/// the loop: exit() is called from the task itself (measured, run 50421941524). This guard
+/// counts the run loops of the main thread that run in the default mode, the mode of the
+/// base run loop. When the count says the last one returned, it installs an observer for
+/// the run loops that start from then on, runs the main run loop again, and reports the
+/// moment through keeperNote. A fresh observer is needed for every re-entry: the run loop
+/// collects the observers of a mode before it calls them and skips an observer that is
+/// firing (CFRunLoop.c, __CFRunLoopDoObservers), so an observer cannot see the end of a
+/// run loop it started itself. The observer joins the default mode by name: added to the
+/// common modes only, it joins no mode until some framework makes a mode common
+/// (CFRunLoop.c, CFRunLoopAddObserver). It writes down through traceNote every entry and
+/// exit it is told of, and once the stack of the first moment at which it acts.
 enum MainRunLoopKeeper {
     private static var reentries = 0
-    /// How many run loops of the main thread the guard keeps: the base one and one per re-entry.
-    private static var level = 1
+    private static var dumped = false
 
-    /// Counts, from now on, the run loops of the main thread that run in a common mode.
+    /// Counts, from now on, the run loops of the main thread that run in the default mode.
     /// `depth` is the number of them that were running already: 1 for the base run loop
     /// of the drain, which was running before the first observer was installed.
     static func watch(depth start: Int) {
@@ -108,28 +114,34 @@ enum MainRunLoopKeeper {
             switch activity {
             case .entry:
                 depth += 1
+                MainRunLoopKeeper.traceNote("a run loop of the main thread entered; \(depth) running")
             case .exit:
                 depth -= 1
+                MainRunLoopKeeper.traceNote("a run loop of the main thread left; \(depth) running")
                 if depth <= 0 {
-                    let frames = Thread.callStackSymbols.filter { $0.contains("CFRunLoopRunSpecific +") }.count
-                    if frames > level {
-                        depth = frames - level
-                    } else {
-                        depth = 0
-                        reentries += 1
-                        level += 1
-                        MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch "
-                            + String(format: "%.3f", Date().timeIntervalSince1970)
-                            + "; running it again (re-entry \(reentries))")
-                        MainRunLoopKeeper.watch(depth: 0)
-                        CFRunLoopRun()
-                    }
+                    MainRunLoopKeeper.dumpStackOnce()
+                    depth = 0
+                    reentries += 1
+                    MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch "
+                        + String(format: "%.3f", Date().timeIntervalSince1970)
+                        + "; running it again (re-entry \(reentries))")
+                    MainRunLoopKeeper.watch(depth: 0)
+                    CFRunLoopRun()
                 }
             default:
                 break
             }
         }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    private static func dumpStackOnce() {
+        if dumped { return }
+        dumped = true
+        for line in Thread.callStackSymbols.prefix(48) {
+            MainRunLoopKeeper.traceNote("stack " + line)
+        }
     }
 
     static func install() {
@@ -138,6 +150,10 @@ enum MainRunLoopKeeper {
 
     private static func keeperNote(_ text: String) {
         note("keeper: " + text)
+    }
+
+    private static func traceNote(_ text: String) {
+        note("keeper-trace " + text)
     }
 }
 // KEEPER-END
@@ -195,7 +211,7 @@ struct ExitRule {
             if quiet {
                 wakeQuietly { done.resume(returning: true) }
             } else {
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + idleDelay) {
                     done.resume(returning: true)
                 }
             }
