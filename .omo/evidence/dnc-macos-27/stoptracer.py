@@ -54,6 +54,12 @@
 # one process, and the thread the tracer took for the main thread never hit a breakpoint. At
 # every stop the tracer prints the stack of the thread of the drain and lists the other
 # threads that are inside a run loop at that moment.
+# The block that ends a run (round 12). In both samples of round 11 that ended without a result
+# the last stop was on the thread that runs main (index 1), with no nested loop above the base
+# loop: a block of the base loop called CFRunLoopStop. The block has no frame of its own, so at
+# a stop on index 1 the tracer reads it from the callee-saved registers of the frame that calls
+# it out and prints the image and the symbol of its code, and lists every other thread that is
+# inside a run loop at that moment, idle ones included. Nothing is added to the other stops.
 import json
 import lldb
 import os
@@ -219,13 +225,23 @@ def base_thread(process):
             for depth, name in enumerate(names(thread, width)):
                 if DRAIN in name:
                     return thread, depth
+    # Round 11: under the debugger no frame of the base thread named the drain in 40 samples,
+    # because the unwinder stops at the async hop under CFMainExecutor.run(); the same frames
+    # were named at the exit hit, below the hop. The thread that runs main is the first thread
+    # of the process: index 1 in both samples of round 11 that ended without a result.
+    for index in range(process.GetNumThreads()):
+        thread = process.GetThreadAtIndex(index)
+        if thread.IsValid() and thread.GetIndexID() == 1:
+            return thread, -1
     return None, -1
 
 
-def loop_threads(process, hitting, limit=8):
+def loop_threads(process, hitting, limit=8, skip_idle=True):
     """A count, then one line for each other thread that is inside a run loop at this moment:
     its index, its queue label, and what runs that loop (the frames under __CFRunLoopRun).
-    Several threads can be inside the main run loop at once (round 10)."""
+    Several threads can be inside the main run loop at once (round 10). A thread that waits
+    for work of its own is left out, unless skip_idle is false: in round 11 the base thread
+    itself waited between two blocks at nearly every stop, and was left out with them."""
     lines = []
     inside = 0
     for index in range(process.GetNumThreads()):
@@ -233,7 +249,7 @@ def loop_threads(process, hitting, limit=8):
         if not thread.IsValid() or thread.GetThreadID() == hitting.GetThreadID():
             continue
         top = names(thread, 2)
-        if not top or any(mark in name for name in top for mark in IDLE):
+        if not top or (skip_idle and any(mark in name for name in top for mark in IDLE)):
             continue
         frames = names(thread, 60)
         for depth, name in enumerate(frames):
@@ -246,6 +262,43 @@ def loop_threads(process, hitting, limit=8):
                         " <- ".join(part[:64] for part in below) or "the bottom of its stack"))
                 break
     lines.insert(0, "      other threads inside a run loop at that moment: %d" % inside)
+    return lines
+
+
+def block_of(process, thread):
+    """The block that the base run loop is calling out. A block is a pointer whose first word is
+    its class (a symbol with NSConcrete in its name) and whose third word is its code. The block
+    that ends a run tail-calls CFRunLoopStop and has no frame of its own, so its code is read from
+    the callee-saved registers of the frame that calls it out (frame 1, under
+    __CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__). The image and the symbol of that code name the
+    code that made the block."""
+    lines = []
+    if thread.GetNumFrames() < 2 or "BLOCK" not in (thread.GetFrameAtIndex(1).GetFunctionName() or ""):
+        return lines
+    frame = thread.GetFrameAtIndex(1)
+    target = S["target"]
+    seen = set()
+    for name in ("x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28"):
+        value = register(frame, name)
+        if value < 0x1000 or value in seen:
+            continue
+        seen.add(value)
+        error = lldb.SBError()
+        cls = process.ReadUnsignedFromMemory(value, 8, error)
+        code = process.ReadUnsignedFromMemory(value + 16, 8, error) if error.Success() else 0
+        if not error.Success() or not code:
+            continue
+        kind = target.ResolveLoadAddress(cls).GetSymbol().GetName() or "?"
+        if "NSConcrete" not in kind:
+            continue
+        where = target.ResolveLoadAddress(code)
+        module = where.GetModule().GetFileSpec().GetFilename() or "?"
+        symbol = where.GetSymbol()
+        start = symbol.GetStartAddress().GetLoadAddress(target)
+        lines.append("      register %s of frame 1 holds a block at 0x%x (%s); its code is 0x%x, in %s: %s+0x%x" % (
+            name, value, kind, code, module, symbol.GetName() or "?", code - start if start else 0))
+    if not lines:
+        lines.append("      no callee-saved register of frame 1 holds a block")
     return lines
 
 
@@ -266,12 +319,23 @@ def report(process, thread, kind, label):
         for line in stack(thread, FRAMES[kind]):
             log(line)
     if kind == "stop":
+        # A stop on the thread that runs main is the one that can end the run (round 11: the
+        # last stop of both lost samples, and no stop of any other sample).
+        on_base = thread.GetIndexID() == 1
+        if on_base:
+            log("      the stop is on the thread that runs main: the block being called out")
+            try:
+                lines = block_of(process, thread)
+            except Exception:
+                lines = ["      the block could not be read:" + traceback.format_exc()]
+            for line in lines:
+                log(line)
         base = process.GetThreadByID(S["base_tid"]) if S.get("base_tid") else main_thread(process)
         if base is not None and base.IsValid() and base.GetThreadID() != thread.GetThreadID():
             log("      the thread of the drain at that moment:")
             for line in stack(base, 30):
                 log(line)
-        for line in loop_threads(process, thread):
+        for line in loop_threads(process, thread, limit=40 if on_base else 8, skip_idle=not on_base):
             log(line)
     if number == LIMIT[kind]:
         for breakpoint in S["breakpoints"].get(kind, []):

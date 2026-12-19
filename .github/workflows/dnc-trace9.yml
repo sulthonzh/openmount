@@ -28,6 +28,15 @@ name: The stop of the main run loop, traced on the file that dies (evidence)
 #
 # The job is red when the tracer traced less than half of the samples. Deaths are the
 # measurement, not a failure.
+#
+# Round 12: the same trace with 60 samples, to read what round 11 left open. In both samples
+# of round 11 that ended without a result the last stop was on the thread that runs main
+# (index 1), under __CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__, with no nested loop above the
+# base loop; 0.4 s and 0.3 s later the process hit exit from swift_task_asyncMainDrainQueue.
+# A block of the base loop called CFRunLoopStop and the runtime exited 0. The tracer now
+# reads that block at a stop on index 1 (the image and the symbol of its code) and lists every
+# other thread inside a run loop at that moment. The tracer of round 11 found the thread of
+# the drain by no stack in 40 samples; it is index 1 from here on.
 
 on:
   push:
@@ -75,7 +84,7 @@ jobs:
       - name: The whole suite, traced
         env:
           NSUNBUFFEREDIO: YES
-          SAMPLES: '40'
+          SAMPLES: '60'
         run: bash .omo/evidence/dnc-macos-27/trace.sh full "$SAMPLES" 2>&1 | tee "$RUNNER_TEMP/trace-full-output.txt"
       - name: Keep the traces and the sample logs
         if: always()
