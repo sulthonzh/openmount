@@ -33,6 +33,26 @@ func note(_ text: String) {
     fflush(stdout)
 }
 
+// The addresses of the functions of interest as this process itself resolves them. The
+// trace of the suite puts its breakpoints there (see stoptracer.py).
+func noteSymbols() {
+    let everywhere = UnsafeMutableRawPointer(bitPattern: -2)
+    for name in ["CFRunLoopStop", "_CFRunLoopStopMode", "CFRunLoopStopInMode", "CFRunLoopRunSpecific", "exit"] {
+        var text = "STOP-TRACE-SYMBOL \(name)="
+        if let symbol = dlsym(everywhere, name) {
+            text += String(describing: symbol)
+            var info = Dl_info()
+            if dladdr(symbol, &info) != 0, let file = info.dli_fname {
+                text += " in " + String(cString: file)
+            }
+        } else {
+            text += "NOT-FOUND"
+        }
+        print(text)
+    }
+    fflush(stdout)
+}
+
 // The exit hook: the stack of the thread that calls exit(), innermost frame first.
 func armExitNote() {
     atexit {
@@ -116,6 +136,7 @@ func stopModeOfMainRunLoop() {
 struct ExitRule {
     static func main() async {
         let name = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "idle"
+        noteSymbols()
         armExitNote()
         let started = Date()
         await arm(name)
@@ -281,6 +302,20 @@ struct ExitRule {
             }
         case "cf-stop-while-nested":
             // The same stop, sent while a nested run loop of the main thread is the innermost one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                note("case \(name): the nested run loop returned")
+            }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        case "cf-stop-while-nested-with-timer":
+            // The stop sent while a nested run loop with content of its own (a repeating
+            // timer) is the innermost one. Measured in run 50414787439: a nested run
+            // loop started inside a block of the main queue, with nothing of its own in
+            // it, returns at once, so the case before this one never had a nested loop.
+            kept.append(Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in })
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 RunLoop.main.run(until: Date().addingTimeInterval(1.0))
                 note("case \(name): the nested run loop returned")

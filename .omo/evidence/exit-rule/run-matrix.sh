@@ -4,7 +4,7 @@
 set -u
 T="${RUNNER_TEMP:-/tmp}"
 BIN="$T/exitrule"
-CASES="cf-stop-from-main-job cf-stop-from-detached cf-stop-mode-from-detached cf-stop-while-nested cf-stop-just-after-nested cf-stop-with-keeper cf-stop-twice-with-keeper nsapp-stop nsapp-terminate-cancelled nsapp-terminate-cancelled-nested about-panel popover-show-close statusbar-add-remove dnc-post-with-main-observer all-quiet runloop-spin-then-quiet all-quiet-with-main-sleep all-quiet-with-global-timer all-quiet-with-process idle main-sleep-loop detached-sleep-loop async-ticks dnc-main-observer dnc-nil-observer dnc-main-observer-removed nc-main-observer runloop-timer main-dispatch-timer main-asyncafter-long main-sleep-long nsapplication statusbar runloop-spin process-running main-read-source one-poller-ends two-pollers-one-ends menu-popup"
+CASES="cf-stop-from-main-job cf-stop-from-detached cf-stop-mode-from-detached cf-stop-while-nested cf-stop-while-nested-with-timer cf-stop-just-after-nested cf-stop-with-keeper cf-stop-twice-with-keeper nsapp-stop nsapp-terminate-cancelled nsapp-terminate-cancelled-nested about-panel popover-show-close statusbar-add-remove dnc-post-with-main-observer all-quiet runloop-spin-then-quiet all-quiet-with-main-sleep all-quiet-with-global-timer all-quiet-with-process idle main-sleep-loop detached-sleep-loop async-ticks dnc-main-observer dnc-nil-observer dnc-main-observer-removed nc-main-observer runloop-timer main-dispatch-timer main-asyncafter-long main-sleep-long nsapplication statusbar runloop-spin process-running main-read-source one-poller-ends two-pollers-one-ends menu-popup"
 echo "cases: $(echo "$CASES" | wc -w | tr -d ' ') | binary: $([ -x "$BIN" ] && echo present || echo MISSING)"
 survived=0
 for c in $CASES; do
