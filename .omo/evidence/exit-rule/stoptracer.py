@@ -41,7 +41,12 @@
 #   attach_name=<name>       wait for a process with this name (slow: measured 5.4 s)
 #   main_loop_only=yes       only a stop or a run of the main run loop stops the process;
 #                            the other hits satisfy no condition and are continued by the
-#                            debugger itself
+#                            debugger itself. The breakpoint of kind run is then also scoped
+#                            to the main thread: only that thread can run the main run loop,
+#                            and a run loop of any other thread would cost a stop for
+#                            nothing. The breakpoints of kind stop stay on every thread: a
+#                            stop of the main run loop can be sent from any thread (run
+#                            50424051726: the hit came from the detached task).
 #   by_name=yes              also set every breakpoint the way the debugger looks it up
 import json
 import lldb
@@ -229,6 +234,22 @@ def arm(symbols, main_loop, config):
                            else "the debugger's lookup; the process gave no address")
         if config.get("by_name") == "yes" and theirs:
             add_breakpoint(target.BreakpointCreateByName("^%s$" % name), name, kind, "set by name")
+    if only:
+        main = main_thread(S["process"])
+        runs = S["breakpoints"].get("run", [])
+        if main is not None and runs:
+            tid = main.GetThreadID()
+            scoped = 0
+            for breakpoint in runs:
+                try:
+                    breakpoint.SetThreadID(tid)
+                    scoped += 1
+                except Exception:
+                    log("TRACE a breakpoint of kind run could not be scoped to the main thread:\n" + traceback.format_exc())
+            log("TRACE %d of %d breakpoint(s) of kind run are scoped to thread %d, the main thread (queue %s)" % (
+                scoped, len(runs), tid, main.GetQueueName() or "?"))
+        elif runs:
+            log("TRACE the main thread was not found among the threads of the process; the breakpoint(s) of kind run are not scoped to it")
     S["breakpoints"].setdefault("stop", [])
     log("TRACE armed at epoch %.3f with %d breakpoints; the main run loop is %s; %s" % (
         time.time(), sum(len(one) for one in S["breakpoints"].values()), shown(main_loop),
@@ -280,21 +301,36 @@ def run_command(debugger, command):
     return True
 
 
+def running(event):
+    """Whether an event of the process says that the process is running."""
+    return lldb.SBProcess.EventIsProcessEvent(event) and lldb.SBProcess.GetStateFromEvent(event) not in STOP_STATES
+
+
 def pump(listener):
     """Takes every event that is waiting and lets go of it at once. The debugger brings the
     public state of a process up to date only when the event that carries it is released;
     an event kept in a variable leaves the state one event behind (measured, run
-    50421941524: a stop was followed by its exit three seconds later, the whole deadline)."""
+    50421941524)."""
+    taken = 0
     event = lldb.SBEvent()
     while listener.WaitForEvent(0, event):
-        pass
+        taken += 1
+    return taken
 
 
 def continue_process(process, listener):
+    """Continues the process and waits until it runs. The wait ends with the event that says
+    so, not with the state of the process: when the next stop follows before the wait looks,
+    the event of the running state and the event of the new stop are waiting together, the
+    state says stopped again, and a wait on the state would run to its deadline (measured,
+    run 50426107690 on macOS 27: three seconds between a stop hit and the exit hit that
+    followed it, where the process was stopped at the exit the whole time)."""
     process.Continue()
     deadline = time.time() + 3.0
     while process.GetState() in STOP_STATES and time.time() < deadline:
-        pump(listener)
+        event = lldb.SBEvent()
+        if listener.WaitForEvent(0, event) and running(event):
+            return
         time.sleep(0.005)
 
 

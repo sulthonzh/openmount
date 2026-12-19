@@ -16,7 +16,9 @@
 # 0.5 s later. The step is red when a session does not show exactly that, did not see the
 # end of the process, or reported an error. A green step means the tracer traced.
 # The second and the third session turn the external lookup of symbols off, to measure what
-# it costs in the attach.
+# it costs in the attach. Every session says that the debugger stays with the parent at a
+# fork and lets the child go: the trace of the suite needs that (its fixtures start
+# processes), and the check shows whether these settings are accepted.
 # Evidence of branch test/evidence-exit-rule; never merges.
 set -u
 T="${RUNNER_TEMP:-/tmp}"
@@ -48,11 +50,15 @@ session() {
   if [ "$options" = 1 ]; then
     STOPTRACER_CONFIG="$cfg" xcrun lldb --batch \
       -o 'settings set symbols.enable-external-lookup false' \
+      -o 'settings set target.process.follow-fork-mode parent' \
+      -o 'settings set target.process.detach-on-fork true' \
       -o 'settings set interpreter.stop-command-source-on-error false' \
       -o "command script import $HERE/stoptracer.py" \
       -o 'script stoptracer.session()' > "$A/$name-lldb.log" 2>&1 &
   else
     STOPTRACER_CONFIG="$cfg" xcrun lldb --batch \
+      -o 'settings set target.process.follow-fork-mode parent' \
+      -o 'settings set target.process.detach-on-fork true' \
       -o 'settings set interpreter.stop-command-source-on-error false' \
       -o "command script import $HERE/stoptracer.py" \
       -o 'script stoptracer.session()' > "$A/$name-lldb.log" 2>&1 &
@@ -79,7 +85,7 @@ session() {
   V_runs=$(grep -c -E '^TRACE RUN number' "$A/$name-lldb.log" || true)
   V_ended=$(grep -c -E '^TRACE the process ended' "$A/$name-lldb.log" || true)
   V_errors=$(grep -c -E 'Traceback|^TRACE error|did not succeed|^TRACE no ' "$A/$name-lldb.log" || true)
-  V_drain=$(grep -c -E '^      frame 2: libswift_Concurrency .*swift_task_asyncMainDrainQueue' "$A/$name-lldb.log" || true)
+  V_drain=$(grep -c -E '^      frame 2: libswift_Concurrency.*swift_task_asyncMainDrainQueue$' "$A/$name-lldb.log" || true)
   echo "VERDICT $name: hits of a stop function $V_stops | hits of exit $V_exits | hits of the run entry $V_runs | exits called from the drain $V_drain | saw the end of the process $V_ended | errors $V_errors | attach $(grep -E 'TRACE the attach command returned' "$A/$name-lldb.log" | sed -E 's/.*after //')"
 }
 
