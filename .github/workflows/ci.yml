@@ -18,8 +18,26 @@ jobs:
       - name: Build
         run: swift build
 
+      # `swift test` can exit 0 before Swift Testing prints its result line
+      # (#125), so its exit status alone is no evidence of a finished run.
+      # The step requires the line, as scripts/test.sh does, and asks once
+      # more when it is missing. A run that exits with another status ends
+      # the step at once.
       - name: Run tests (Swift Testing)
-        run: swift test
+        run: |
+          set -o pipefail
+          for attempt in 1 2; do
+            swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+            if grep -Eq 'Test run with [0-9]+ tests? .*passed after' "$RUNNER_TEMP/swift-test.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 1 ]; then
+              echo "::warning title=swift test: no result line::exit 0 before Swift Testing completed (#125); running once more"
+            else
+              echo "::error title=swift test: no result line twice::neither run printed its result line (#125)"
+              exit 1
+            fi
+          done
 
       # Toolchain-independent path: direct swiftc + standalone runner,
       # mirroring what the Makefile uses locally.
@@ -58,8 +76,26 @@ jobs:
       - name: Build
         run: swift build
 
+      # `swift test` can exit 0 before Swift Testing prints its result line
+      # (#125), so its exit status alone is no evidence of a finished run.
+      # The step requires the line, as scripts/test.sh does, and asks once
+      # more when it is missing. A run that exits with another status ends
+      # the step at once.
       - name: Run tests (Swift Testing)
-        run: swift test
+        run: |
+          set -o pipefail
+          for attempt in 1 2; do
+            swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+            if grep -Eq 'Test run with [0-9]+ tests? .*passed after' "$RUNNER_TEMP/swift-test.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 1 ]; then
+              echo "::warning title=swift test: no result line::exit 0 before Swift Testing completed (#125); running once more"
+            else
+              echo "::error title=swift test: no result line twice::neither run printed its result line (#125)"
+              exit 1
+            fi
+          done
 
       - name: Direct build + tests (swiftc)
         run: |
