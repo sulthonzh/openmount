@@ -37,6 +37,15 @@ name: The stop of the main run loop, traced on the file that dies (evidence)
 # reads that block at a stop on index 1 (the image and the symbol of its code) and lists every
 # other thread inside a run loop at that moment. The tracer of round 11 found the thread of
 # the drain by no stack in 40 samples; it is index 1 from here on.
+#
+# Round 13: the stop judged by its own stack, 70 samples. Round 12 ran 60 samples and
+# none ended without a result, and it showed that index 1 is no identity of the thread
+# that runs main, and that the runs of the main run loop were scoped away. The tracer
+# now judges a stop by the stack of the thread that stops, records runs on every
+# thread, lists the threads outside the cooperative pool at every stop and run, and
+# reads the block four ways. Its check (test_stoptracer.py) runs first, on a fake
+# debugger: it judges the last stops of the two dead samples of round 11 and no other
+# stop of the 950 of rounds 11 and 12.
 
 on:
   push:
@@ -45,6 +54,8 @@ on:
       - .github/workflows/dnc-trace9.yml
       - .omo/evidence/dnc-macos-27/trace.sh
       - .omo/evidence/dnc-macos-27/stoptracer.py
+      - .omo/evidence/dnc-macos-27/test_stoptracer.py
+      - .omo/evidence/dnc-macos-27/fixtures.json
       - .omo/evidence/dnc-macos-27/dump-path.sh
       - .omo/evidence/dnc-macos-27/stamp.py
       - .omo/evidence/dnc-macos-27/leftovers.sh
@@ -79,12 +90,14 @@ jobs:
           want=$(cut -c1-64 "$V/MountManagerTests.round9pr.sha256")
           echo "sha256 of the test file: $got | expected: $want"
           [ "$got" = "$want" ]
+      - name: The tracer's own check, on a fake debugger
+        run: python3 .omo/evidence/dnc-macos-27/test_stoptracer.py
       - name: Build the tests once, so every sample runs the same binary
         run: swift build --build-tests
       - name: The whole suite, traced
         env:
           NSUNBUFFEREDIO: YES
-          SAMPLES: '60'
+          SAMPLES: '70'
         run: bash .omo/evidence/dnc-macos-27/trace.sh full "$SAMPLES" 2>&1 | tee "$RUNNER_TEMP/trace-full-output.txt"
       - name: Keep the traces and the sample logs
         if: always()

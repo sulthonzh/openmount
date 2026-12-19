@@ -41,12 +41,14 @@
 #   attach_name=<name>       wait for a process with this name (slow: measured 5.4 s)
 #   main_loop_only=yes       only a stop or a run of the main run loop stops the process;
 #                            the other hits satisfy no condition and are continued by the
-#                            debugger itself. The breakpoint of kind run is then also scoped
-#                            to the main thread: only that thread can run the main run loop,
-#                            and a run loop of any other thread would cost a stop for
-#                            nothing. The breakpoints of kind stop stay on every thread: a
-#                            stop of the main run loop can be sent from any thread (run
-#                            50424051726: the hit came from the detached task).
+#                            debugger itself. The breakpoints of kind stop and of kind run
+#                            stay on every thread: a stop of the main run loop can be sent
+#                            from any thread (run 50424051726: the hit came from the detached
+#                            task), and the main run loop is run on threads of the
+#                            cooperative pool too (rounds 11 and 12). Until round 12 the
+#                            breakpoints of kind run were scoped to a thread chosen at arm
+#                            time, which was a thread of the pool in all 96 arm lines of
+#                            rounds 11 and 12, so no run was recorded in two rounds.
 #   by_name=yes              also set every breakpoint the way the debugger looks it up
 # The thread of the drain (round 11). The thread whose return from the base run loop ends the
 # process is found by its stack (it names swift_task_asyncMainDrainQueue), never by its queue
@@ -60,6 +62,25 @@
 # a stop on index 1 the tracer reads it from the callee-saved registers of the frame that calls
 # it out and prints the image and the symbol of its code, and lists every other thread that is
 # inside a run loop at that moment, idle ones included. Nothing is added to the other stops.
+#
+# The stop judged by its stack, runs on every thread, the thread that runs main listed (round
+# 13). Round 12 ran 60 samples and none ended without a result, so the reading above was not
+# tried. It showed two faults of the tracer instead. First, index 1 is no identity of the thread
+# that runs main: the debugger numbers the threads in the order it lists them when it attaches,
+# and in all 96 arm lines of rounds 11 and 12 the thread taken for the drain was a thread of the
+# cooperative pool, chosen by its queue label. Second, the runs of the main run loop were
+# recorded nowhere, because their breakpoints were scoped to that thread. What the 950 stops of
+# the two rounds say: all but two came from threads of the pool that carry the label of the main
+# queue and run a run loop inside AppKit code or inside drainMainRunLoop() of the tests; the two
+# others are the last stops of the dead samples, on the thread that runs main, 14 frames from
+# CFRunLoopStop to start. From here a stop is judged by the stack of the thread that stops (it
+# names the drain, the executor of the main actor, or CFRunLoopRun), then by the id of the
+# thread (not one of the pool), then by index 1; at such a stop the block is read from the
+# callee-saved registers and from the stack of frames 1 and 2, with its code and its words, and
+# the registers of frame 0 that hold code and the instructions around the call are printed.
+# Runs are recorded on every thread. At every stop and every run the threads outside the pool
+# are listed with the top of their stacks, among them the thread that runs main.
+
 import json
 import lldb
 import os
@@ -236,6 +257,74 @@ def base_thread(process):
     return None, -1
 
 
+POOL = 0xF00000000
+
+
+def outside_pool(tid):
+    """Whether a thread id is not one of the cooperative pool. In the 100 samples of rounds 11 and
+    12 every thread of the pool carried the nibble F above its low 32 bits (0xF00000001,
+    0xF00000a0a), and the thread that runs main and the two threads of AppKit had small ids. The
+    nibble sits in the mask, which has nine hex digits: with eight the pool matched nothing, and
+    the replay of the two rounds judged every stop (test_stoptracer.py)."""
+    return (tid & POOL) != POOL
+
+
+def base_marks(frame_names):
+    """What a stack says for its thread being the one that runs main, or None: a frame that names
+    the drain or the executor of the main actor (both were named in the two dead samples of
+    round 11), else a frame named CFRunLoopRun, the run without a limit, which the drain runs."""
+    for name in frame_names:
+        if DRAIN in name or "CFMainExecutor.run" in name:
+            return "a frame names the drain or the executor of the async main"
+    for name in frame_names:
+        if name == "CFRunLoopRun":
+            return "a frame names CFRunLoopRun, the run without a limit"
+    return None
+
+
+def is_base_thread(frame_names, tid, index):
+    """Whether a thread is taken for the one that runs main, and why. The stack decides first.
+    The id and the index only add: a stop is read in full rather than missed."""
+    mark = base_marks(frame_names)
+    if mark:
+        return True, mark
+    if outside_pool(tid):
+        return True, "its id is not one of the cooperative pool"
+    if index == 1:
+        return True, "index 1"
+    return False, ""
+
+
+def base_by_mark(process):
+    """The thread that runs main among the threads outside the pool, by the marks of its stack.
+    Returns the thread, or (None, -1) when no stack names the drain."""
+    for index in range(process.GetNumThreads()):
+        thread = process.GetThreadAtIndex(index)
+        if thread.IsValid() and outside_pool(thread.GetThreadID()) and base_marks(names(thread, 24)):
+            return thread, -1
+    return None, -1
+
+
+def outside_the_pool(process, limit=6, count=14):
+    """A count, then the threads whose id is not one of the cooperative pool with the top of each
+    stack: among them is the thread that runs main. In rounds 11 and 12 a run loop ran on
+    threads of the pool at nearly every stop, and no line of a living sample said what the
+    thread that runs main did at that moment."""
+    lines = []
+    found = 0
+    for index in range(process.GetNumThreads()):
+        thread = process.GetThreadAtIndex(index)
+        if not thread.IsValid() or not outside_pool(thread.GetThreadID()):
+            continue
+        found += 1
+        if len(lines) < limit:
+            top = " <- ".join(part[:70] for part in names(thread, count))
+            lines.append("      outside the pool: thread %d index %d queue %s: %s" % (
+                thread.GetThreadID(), thread.GetIndexID(), thread.GetQueueName() or "?", top))
+    lines.insert(0, "      threads outside the cooperative pool at that moment: %d" % found)
+    return lines
+
+
 def loop_threads(process, hitting, limit=8, skip_idle=True):
     """A count, then one line for each other thread that is inside a run loop at this moment:
     its index, its queue label, and what runs that loop (the frames under __CFRunLoopRun).
@@ -265,40 +354,202 @@ def loop_threads(process, hitting, limit=8, skip_idle=True):
     return lines
 
 
-def block_of(process, thread):
-    """The block that the base run loop is calling out. A block is a pointer whose first word is
-    its class (a symbol with NSConcrete in its name) and whose third word is its code. The block
-    that ends a run tail-calls CFRunLoopStop and has no frame of its own, so its code is read from
-    the callee-saved registers of the frame that calls it out (frame 1, under
-    __CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__). The image and the symbol of that code name the
-    code that made the block."""
-    lines = []
-    if thread.GetNumFrames() < 2 or "BLOCK" not in (thread.GetFrameAtIndex(1).GetFunctionName() or ""):
-        return lines
-    frame = thread.GetFrameAtIndex(1)
+CALLEE_SAVED = ("x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28")
+BLOCK_WORDS = 8
+
+
+def code_at(address):
+    """Where an address is code: the module and the symbol with its offset, or None."""
     target = S["target"]
+    where = target.ResolveLoadAddress(address) if address else None
+    if where is None or not where.IsValid():
+        return None
+    symbol = where.GetSymbol()
+    if not symbol.IsValid() or symbol.GetType() != lldb.eSymbolTypeCode:
+        return None
+    start = symbol.GetStartAddress().GetLoadAddress(target)
+    return "%s: %s+0x%x" % (where.GetModule().GetFileSpec().GetFilename() or "?",
+                            symbol.GetName() or "?", address - start if start else 0)
+
+
+def class_at(address):
+    """The class of the object at an address, when its first word is a symbol of an Objective-C
+    class. A packed isa is no pointer, and then there is no name."""
+    error = lldb.SBError()
+    isa = S["process"].ReadUnsignedFromMemory(address, 8, error)
+    if not error.Success():
+        return None
+    symbol = S["target"].ResolveLoadAddress(isa & ~7).GetSymbol().GetName() or ""
+    return symbol.split("_OBJC_CLASS_$_")[-1] if "_OBJC_CLASS_$_" in symbol else None
+
+
+def read_block(process, address, label, loop):
+    """A block at an address, or None when there is none. A block is a pointer whose first word is
+    its class (a symbol with NSConcrete in its name), whose third word is its code and whose
+    fifth word on is what it captured. Its words are printed as they are, each with what it
+    names when that can be read."""
+    error = lldb.SBError()
+    cls = process.ReadUnsignedFromMemory(address, 8, error)
+    if not error.Success():
+        return None
+    kind = S["target"].ResolveLoadAddress(cls).GetSymbol().GetName() or "?"
+    if "NSConcrete" not in kind:
+        return None
+    lines = ["      %s: a block at 0x%x (%s)" % (label, address, kind)]
+    for offset in range(8, 8 * BLOCK_WORDS, 8):
+        value = process.ReadUnsignedFromMemory(address + offset, 8, error)
+        if not error.Success():
+            lines.append("      the word at +%d was not read: %s" % (offset, error.GetCString() or "?"))
+            break
+        if offset == 8:
+            said = "the flags of the block"
+        elif offset == 16:
+            said = "the code of the block: " + (code_at(value) or "not in a module")
+        elif value == loop:
+            said = "the main run loop"
+        elif code_at(value):
+            said = "code in " + code_at(value)
+        else:
+            said = "an object of class " + class_at(value) if class_at(value) else ""
+        lines.append("      +%d: 0x%x%s" % (offset, value, ", " + said if said else ""))
+    return lines
+
+
+def block_near(process, value, label, loop, offsets=(8, 16)):
+    """The block at an address, else the blocks that the words at the offsets of it point to: a
+    frame that walks the list of blocks of a run loop may keep an item of the list, and the
+    block is its second word (the old layout) or its third word (the layout with a context)."""
+    found = read_block(process, value, label, loop)
+    if found:
+        return found
+    if value < 0x1000:
+        return []
+    error = lldb.SBError()
+    lines = []
+    for offset in offsets:
+        pointed = process.ReadUnsignedFromMemory(value + offset, 8, error)
+        if not error.Success():
+            break
+        found = read_block(process, pointed, "the word at +%d of what %s holds" % (offset, label), loop)
+        if found:
+            lines.extend(found)
+    return lines
+
+
+def blocks_in_registers(process, thread, depth, loop):
+    """The blocks held in the callee-saved registers of a frame. The block has no frame of its own
+    when it ends in a call to CFRunLoopStop, so it is looked for in what the frames that called
+    it out kept in their registers."""
+    lines = []
+    frame = thread.GetFrameAtIndex(depth)
+    if not frame.IsValid():
+        return lines
     seen = set()
-    for name in ("x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28"):
+    for name in CALLEE_SAVED:
         value = register(frame, name)
         if value < 0x1000 or value in seen:
             continue
         seen.add(value)
-        error = lldb.SBError()
-        cls = process.ReadUnsignedFromMemory(value, 8, error)
-        code = process.ReadUnsignedFromMemory(value + 16, 8, error) if error.Success() else 0
-        if not error.Success() or not code:
-            continue
-        kind = target.ResolveLoadAddress(cls).GetSymbol().GetName() or "?"
-        if "NSConcrete" not in kind:
-            continue
-        where = target.ResolveLoadAddress(code)
-        module = where.GetModule().GetFileSpec().GetFilename() or "?"
-        symbol = where.GetSymbol()
-        start = symbol.GetStartAddress().GetLoadAddress(target)
-        lines.append("      register %s of frame 1 holds a block at 0x%x (%s); its code is 0x%x, in %s: %s+0x%x" % (
-            name, value, kind, code, module, symbol.GetName() or "?", code - start if start else 0))
-    if not lines:
-        lines.append("      no callee-saved register of frame 1 holds a block")
+        label = "register %s of frame %d" % (name, depth)
+        try:
+            lines.extend(block_near(process, value, label, loop))
+        except Exception:
+            lines.append("      %s: the block there could not be read:" % label + traceback.format_exc())
+    return lines
+
+
+def blocks_on_stack(process, thread, depth, loop, words=32):
+    """The blocks that the stack of a frame holds: an item of the list of blocks that was spilled
+    there is found by this when no register keeps it. The words from the stack pointer of the
+    frame to the top of its frame are read, at most words of them."""
+    lines = []
+    frame = thread.GetFrameAtIndex(depth)
+    if not frame.IsValid():
+        return lines
+    sp, top = frame.GetSP(), frame.GetCFA()
+    if not sp or not top or top <= sp:
+        return lines
+    for address in range(sp, min(top, sp + 8 * words), 8):
+        label = "the stack of frame %d at 0x%x" % (depth, address)
+        try:
+            value = process.ReadUnsignedFromMemory(address, 8, lldb.SBError())
+            lines.extend(block_near(process, value, label, loop, (16, 8)))
+        except Exception:
+            lines.append("      %s: the block there could not be read:" % label + traceback.format_exc())
+    return lines
+
+
+def code_registers(thread):
+    """The registers of frame 0 that hold code. The breakpoint is the first instruction of
+    CFRunLoopStop, so the registers are those of the moment the block called it, and the caller
+    had loaded the code of the block into one of them to call it."""
+    lines = []
+    top = thread.GetFrameAtIndex(0)
+    for name in ("x8", "x9", "x10", "x16", "x17"):
+        where = code_at(register(top, name))
+        if where:
+            lines.append("      register %s of frame 0 holds code in %s" % (name, where))
+    return lines
+
+
+def instructions(thread, depth, count, before=0):
+    """The instructions of the function of a frame, from its start or from before where the frame
+    is, with the instruction at the frame marked: they show which register kept the block and
+    how the code of the block was called."""
+    lines = []
+    frame = thread.GetFrameAtIndex(depth)
+    target = S["target"]
+    pc = frame.GetPCAddress().GetLoadAddress(target)
+    symbol = frame.GetSymbol()
+    start = symbol.GetStartAddress().GetLoadAddress(target) if symbol.IsValid() else pc
+    begin = start if not before else max(start, pc - 4 * before)
+    listing = target.ReadInstructions(lldb.SBAddress(begin, target), count)
+    for index in range(listing.GetSize()):
+        inst = listing.GetInstructionAtIndex(index)
+        address = inst.GetAddress().GetLoadAddress(target)
+        lines.append("      %s0x%x: %s %s" % ("-> " if address == pc else "   ", address,
+                                               inst.GetMnemonic(target), inst.GetOperands(target)))
+    return lines
+
+
+def words(process, address, count):
+    """The first words of the run loop, as they are. A stop marks the data of the run that it
+    ends, and the log keeps what that data could have been."""
+    error = lldb.SBError()
+    data = process.ReadMemory(address, 8 * count, error)
+    if not error.Success():
+        return ["      the words of the run loop at 0x%x were not read: %s" % (address, error.GetCString() or "?")]
+    shown = ["+%d:0x%x" % (8 * index, int.from_bytes(data[8 * index:8 * index + 8], "little"))
+             for index in range(count)]
+    return ["      the run loop at 0x%x: %s" % (address, " ".join(shown))]
+
+
+def block_of(process, thread):
+    """What the base run loop calls out at a stop on the thread that runs main: the blocks in the
+    callee-saved registers and on the stack of frames 1 and 2, with their code and their words;
+    the registers of frame 0 that hold code; the instructions around the call; the first words
+    of the run loop. Until round 12 this read x19 to x28 of frame 1 alone, and no stop reached
+    it. Each part is read on its own, so one that fails costs its own lines."""
+    lines = []
+    loop = register(thread.GetFrameAtIndex(0), "x0")
+    parts = (
+        ("the blocks", lambda: [line for depth in (1, 2)
+                                for line in blocks_in_registers(process, thread, depth, loop)
+                                + blocks_on_stack(process, thread, depth, loop)]),
+        ("the registers of frame 0", lambda: code_registers(thread)),
+        ("the instructions of frame 1", lambda: instructions(thread, 1, 40)),
+        ("the instructions of frame 2", lambda: instructions(thread, 2, 24, before=16)),
+        ("the words of the run loop", lambda: words(process, loop, 16)),
+    )
+    for label, part in parts:
+        try:
+            got = part()
+        except Exception:
+            got = ["      %s could not be read:" % label + traceback.format_exc()]
+        if got:
+            lines.extend(got)
+        elif label == "the blocks":
+            lines.append("      no register and no word of the stack of frames 1 and 2 holds a block")
     return lines
 
 
@@ -320,23 +571,27 @@ def report(process, thread, kind, label):
             log(line)
     if kind == "stop":
         # A stop on the thread that runs main is the one that can end the run (round 11: the
-        # last stop of both lost samples, and no stop of any other sample).
-        on_base = thread.GetIndexID() == 1
-        if on_base:
-            log("      the stop is on the thread that runs main: the block being called out")
+        # last stop of both lost samples, and no stop of any other sample). The thread is
+        # judged by its own stack first, not by its index (round 12).
+        judged, why = is_base_thread(names(thread, 24), thread.GetThreadID(), thread.GetIndexID())
+        if judged:
+            log("      the stop is on the thread that runs main (%s): the block being called out" % why)
             try:
                 lines = block_of(process, thread)
             except Exception:
                 lines = ["      the block could not be read:" + traceback.format_exc()]
             for line in lines:
                 log(line)
-        base = process.GetThreadByID(S["base_tid"]) if S.get("base_tid") else main_thread(process)
-        if base is not None and base.IsValid() and base.GetThreadID() != thread.GetThreadID():
-            log("      the thread of the drain at that moment:")
-            for line in stack(base, 30):
-                log(line)
-        for line in loop_threads(process, thread, limit=40 if on_base else 8, skip_idle=not on_base):
+        for line in loop_threads(process, thread, limit=40 if judged else 8, skip_idle=not judged):
             log(line)
+    if kind in ("stop", "run") and number <= FULL_RUN_HITS:
+        # What the threads outside the cooperative pool do at that moment, among them the thread
+        # that runs main (round 13).
+        try:
+            for line in outside_the_pool(process):
+                log(line)
+        except Exception:
+            log("      the threads outside the pool could not be listed:" + traceback.format_exc())
     if number == LIMIT[kind]:
         for breakpoint in S["breakpoints"].get(kind, []):
             breakpoint.SetEnabled(False)
@@ -376,8 +631,11 @@ def arm(symbols, main_loop, config):
         if config.get("by_name") == "yes" and theirs:
             add_breakpoint(target.BreakpointCreateByName("^%s$" % name), name, kind, "set by name")
     if only:
-        main, depth = base_thread(S["process"])
-        how = "its stack names the drain of the async main at frame %d" % depth if main is not None else ""
+        main, depth = base_by_mark(S["process"])
+        how = "among the threads outside the pool, its stack names the drain or the executor of the async main"
+        if main is None:
+            main, depth = base_thread(S["process"])
+            how = "its stack names the drain of the async main at frame %d" % depth
         if main is None:
             main = main_thread(S["process"])
             how = "no stack names the drain of the async main; it is the first thread with the label of the main queue, or index 1"
@@ -388,19 +646,8 @@ def arm(symbols, main_loop, config):
             for line in stack(main, 16):
                 log(line)
         runs = S["breakpoints"].get("run", [])
-        if main is not None and runs:
-            tid = main.GetThreadID()
-            scoped = 0
-            for breakpoint in runs:
-                try:
-                    breakpoint.SetThreadID(tid)
-                    scoped += 1
-                except Exception:
-                    log("TRACE a breakpoint of kind run could not be scoped to the main thread:\n" + traceback.format_exc())
-            log("TRACE %d of %d breakpoint(s) of kind run are scoped to thread %d, the main thread (queue %s)" % (
-                scoped, len(runs), tid, main.GetQueueName() or "?"))
-        elif runs:
-            log("TRACE the main thread was not found among the threads of the process; the breakpoint(s) of kind run are not scoped to it")
+        if runs:
+            log("TRACE %d breakpoint(s) of kind run stay on every thread: the main run loop is run on threads of the pool too (rounds 11 and 12)" % len(runs))
     S["breakpoints"].setdefault("stop", [])
     log("TRACE armed at epoch %.3f with %d breakpoints; the main run loop is %s; %s" % (
         time.time(), sum(len(one) for one in S["breakpoints"].values()), shown(main_loop),
