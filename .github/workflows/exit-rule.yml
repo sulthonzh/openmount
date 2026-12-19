@@ -67,8 +67,10 @@ jobs:
       - name: The matrix, one process per case
         run: bash .omo/evidence/exit-rule/run-matrix.sh
       - name: The drain and dispatch_main as the system ships them
+        if: always()
         run: bash .omo/evidence/exit-rule/disasm.sh 70
       - name: Can the debugger watch the stop in this runner?
+        if: always()
         run: bash .omo/evidence/exit-rule/lldb-check.sh
       - name: Upload the case logs and the disassembly
         if: always()

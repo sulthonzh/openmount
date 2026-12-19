@@ -83,7 +83,7 @@ final class CancelTerminationDelegate: NSObject, NSApplicationDelegate {
 
 // A waker that leaves nothing pending on any dispatch queue: a thread made with
 // pthread, which sleeps and then calls the closure.
-let quietWakerBody: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = { _ in
+let quietWakerBody: @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? = { _ in
     usleep(quietDelay)
     quietResume?()
     return nil
