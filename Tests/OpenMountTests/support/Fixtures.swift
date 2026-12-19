@@ -21,6 +21,8 @@ struct Fixtures {
 
     init() {
         ExitProbe.arm()
+        StopTrace.noteSymbols()
+        MainRunLoopKeeper.arm()
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("om-tests-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -135,15 +137,6 @@ struct Fixtures {
     /// deletes the tree. System binaries are called by absolute path so the
     /// SystemBinaries injection cannot redirect these cleanup calls.
     func cleanup() {
-        // Evidence probe (branch test/evidence-dnc-macos-27 only): the removal is a
-        // synchronous walk of the fixture tree; record when it starts and how long it takes.
-        let probeStarted = Date()
-        let probeOnMain = Thread.isMainThread
-        print("FX-PROBE cleanup start | root \(root.lastPathComponent) | epoch \(probeStarted.timeIntervalSince1970) | main thread \(probeOnMain)")
-        defer {
-            let probeTook = Date().timeIntervalSince(probeStarted)
-            print("FX-PROBE cleanup end | root \(root.lastPathComponent) | after \(probeTook) s | main thread \(probeOnMain)")
-        }
         // Fast path: remove the tree now (the common unlocked case).
         try? FileManager.default.removeItem(at: root)
         guard killsLeakedProcessesOnCleanup else { return }
@@ -199,5 +192,131 @@ enum ExitProbe {
 
     static func arm() {
         _ = armed
+    }
+}
+/// Evidence probe (branch test/evidence-dnc-macos-27 only). The addresses of the functions of
+/// interest as this process itself resolves them, on standard error, once per process and in
+/// one write, before anything else the fixtures do: STOP-TRACE-SYMBOL <name>=<address> for
+/// each, then STOP-TRACE-MAINLOOP=<address of the main run loop> and STOP-TRACE-PID=<pid>.
+/// The session driver of the debugger attaches to that pid and puts its breakpoints at those
+/// addresses (stoptracer.py).
+enum StopTrace {
+    private static let noted: Void = { note() }()
+
+    static func noteSymbols() {
+        _ = noted
+    }
+
+    private static func note() {
+        let everywhere = UnsafeMutableRawPointer(bitPattern: -2)
+        var text = ""
+        for name in ["CFRunLoopStop", "_CFRunLoopStopMode", "CFRunLoopStopInMode", "CFRunLoopRunSpecific", "exit"] {
+            text += "STOP-TRACE-SYMBOL \(name)="
+            if let symbol = dlsym(everywhere, name) {
+                text += String(describing: symbol)
+            } else {
+                text += "NOT-FOUND"
+            }
+            text += "\n"
+        }
+        if let main = CFRunLoopGetMain() {
+            text += "STOP-TRACE-MAINLOOP=" + String(describing: Unmanaged.passUnretained(main).toOpaque()) + "\n"
+        }
+        text += "STOP-TRACE-PID=\(ProcessInfo.processInfo.processIdentifier)\n"
+        try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
+    }
+}
+
+/// Evidence probe (branch test/evidence-dnc-macos-27 only; armed by OM_KEEPER=on).
+/// The guard of the main run loop. The drain of an async main process ends the process the
+/// moment the main run loop returns: on Apple platforms the run() of the main executor is
+/// CFRunLoopRun() whenever CoreFoundation is loaded (measured, run 50414787439), and a base
+/// run loop on the main thread returns only when it is stopped. A natural end never stops
+/// the loop: exit() is called from the main task itself (measured, runs 50421941524 and
+/// 50424051726). So whenever the base run loop of the main thread returns, it returns too
+/// early, and running it again is all the process needs: the run loop services the main
+/// queue, and the real end comes through exit() from the main task.
+/// This guard adds one observer to the default mode of the main run loop, the mode the base
+/// run loop runs in. The base run loop is the one that returns with no other run loop
+/// invocation under it: its return callback stands directly on the invocation that
+/// CFRunLoopRun() made, so its stack names exactly one run loop invocation. The return of a
+/// nested run loop names two or more and needs nothing: a stop that ends a nested run loop
+/// with content of its own does not reach the base run loop (measured, run 50417657411).
+/// The guard keeps nothing between two calls and does not use the entry callbacks: run
+/// 50424051726 showed a guard told of one entry a millisecond after it was installed in the
+/// base run loop, and never of the return that matches it.
+/// When the base run loop returns, the guard runs it again, and again each time it returns,
+/// and reports every return through keeperNote. Through traceNote it reports every return
+/// of a run loop of the default mode with the number of invocations on the stack, and once
+/// the stack of the moment at which it acts.
+enum MainRunLoopKeeper {
+    private static var returns = 0
+    private static var dumped = false
+    private static var nameless = false
+
+    static func install() {
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.exit.rawValue, true, 0
+        ) { _, activity in
+            guard activity == .exit else { return }
+            let under = runLoopInvocationsOnTheStack()
+            MainRunLoopKeeper.traceNote(
+                "a run loop of the default mode of the main thread returned; its stack names \(under) run loop invocation(s)"
+            )
+            if under == 0 && !nameless {
+                nameless = true
+                MainRunLoopKeeper.keeperNote("the stack names no run loop invocation; the guard cannot tell the base run loop from a nested one")
+            }
+            guard under == 1 else { return }
+            MainRunLoopKeeper.dumpStackOnce()
+            MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch " + stamp())
+            while true {
+                CFRunLoopRun()
+                returns += 1
+                MainRunLoopKeeper.keeperNote("the main run loop returned again at epoch " + stamp() + "; running it once more (return \(returns))")
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
+    }
+
+    /// The run loop invocations on the stack of the main thread: one for the base run loop
+    /// of the drain, one more for every run loop nested in it. The frames are named by the
+    /// symbolicator of Thread.callStackSymbols, which gives the private name
+    /// _CFRunLoopRunSpecificWithOptions on macOS 26 and 27 (measured, run 50424051726).
+    private static func runLoopInvocationsOnTheStack() -> Int {
+        Thread.callStackSymbols.filter { $0.contains("RunLoopRunSpecific") }.count
+    }
+
+    private static func dumpStackOnce() {
+        if dumped { return }
+        dumped = true
+        for line in Thread.callStackSymbols.prefix(48) {
+            MainRunLoopKeeper.traceNote("stack " + line)
+        }
+    }
+
+    private static func stamp() -> String {
+        String(format: "%.3f", Date().timeIntervalSince1970)
+    }
+
+    private static let installed: Void = { armOnce() }()
+
+    static func arm() {
+        _ = installed
+    }
+
+    private static func armOnce() {
+        if ProcessInfo.processInfo.environment["OM_KEEPER"] != "on" { return }
+        install()
+    }
+
+    private static func keeperNote(_ text: String) {
+        try? FileHandle.standardError.write(contentsOf: Data(("KEEPER " + text + "\n").utf8))
+    }
+
+    private static func traceNote(_ text: String) {
+        if ProcessInfo.processInfo.environment["OM_KEEPER_TRACE"] == "on" {
+            try? FileHandle.standardError.write(contentsOf: Data(("KEEPER-TRACE " + text + "\n").utf8))
+        }
     }
 }

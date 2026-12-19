@@ -1,146 +1,158 @@
-name: Distributed notification probe (evidence)
-# Evidence branch test/evidence-dnc-macos-27 only; never merges. Every round runs the
-# whole suite in a loop on macOS 27.0.1 (the GitHub image xcode-27) and on macOS 26
-# (macos-latest), because the two tests that wait on one distributed notification
-# failed on macOS 27 in 4 of 20 full-suite runs before any change:
-# mountingPublishesThroughTheRealNotificationCenter (T1) and
-# theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives (T2).
+name: The stop of the main run loop, the suite and the gate (evidence)
+# Evidence branch test/evidence-dnc-macos-27 only; never merges.
 #
-# Rounds 4 and 5 (commits 1087708 and a9ce1b9) found the cause: macOS 27.0.1 drops
-# distributed notifications in brief windows while the machine is under load. Round 5
-# measured it; macOS 26 lost nothing there.
+# Rounds 4 to 9 are on this branch, up to the ninth evidence commit (0453c26), the first
+# parent of the evidence commit of round 10. Round 9 showed
+# that some samples of the suite of the test change of pull request #124 end with exit status
+# 0 and part of the suite never run, 9 of 50, against 0 of 50 for the control, and that each
+# leaves through exit() from the call that drains the main actor.
 #
-# Round 6 (a598a12) and round 7 (713eaba) ran the two tests with a second ask: while
-# the list goes unanswered, the drive is mounted again (T1) or the start-up request
-# is posted again (T2). Round 7 ran them as the pull request first carried them, four
-# attempts five seconds apart: on macOS 27, 29 samples printed a result and all 29
-# were green. On both images the job was red for samples that ended with no result
-# line and no error from anyone: 1 of 30 on macOS 27, 3 of 10 on macOS 26. Round 6
-# had one such sample on macOS 26; rounds 4 and 5 had none in 32 samples. In all four
-# samples of round 7 the output stops while tests of MenuBarControllerTests and the
-# panel test of ExclusionChallengeTests are in flight.
+# The exit-rule matrix (branch test/evidence-exit-rule, runs 50414787439, 50417657411,
+# 50424051726 and 50426107690) measured the rule on both images: that drain runs
+# CFRunLoopRun(), and it ends the process the moment the main run loop returns; a base run
+# loop on the main thread returns only when it is stopped (CFRunLoopStop, or
+# _CFRunLoopStopMode); a stop that arrives while a nested run loop with content of its own
+# is the innermost one ends that nested loop only; a natural end never stops the loop, exit()
+# comes from the main task itself; the Swift runtime never stops the loop itself; and none of
+# the AppKit interactions that were tried alone stopped it. The same runs showed a guard that
+# keeps the process alive: one observer of the default mode of the main run loop that reads
+# the stack at each return and runs the loop again when the base run loop returns with
+# nothing under it.
 #
-# Round 8 (764cf4a) runs the two tests as the pull request carries them now: three
-# attempts, ten seconds apart.
+# Round 10 stands on the head of pull request #124 (1553025): its test file, unchanged, on the
+# current main. The test support file carries the evidence probes: the exit probe, the lines
+# with the addresses the process resolves, and the guard of the main run loop (armed only by
+# OM_KEEPER=on). Two workflow files run on both images, so that a change to the tracer alone
+# does not run the samples and the gate again: this one, and
+# .github/workflows/dnc-probe-trace.yml (the suite under the debugger).
 #
-# Round 9 does not guess why a sample ends that way; it records it. The exit probe of
-# Fixtures writes the stack of the thread that leaves through exit(); the exit status
-# of swift test is kept per sample; after every sample the runner is read for what
-# the suite left behind; after a sample without a result the diagnostic reports of
-# the system written since it started are kept. Two variants run: pr, the tests of
-# the pull request (three attempts, ten seconds apart); main, the test file of round 5
-# (a9ce1b9), where the two tests wait once for thirty seconds. The main variant shows
-# whether samples ended the same way before any retry existed; its macOS 27 job is
-# expected red in some samples, as rounds 1 to 5 were. Every sample log is kept as an
-# artifact, and the job is red when a sample fails or prints no result.
+# The history: rounds 4 to 9 are the first parent line of the evidence commit, up to 0453c26;
+# its second parent is the head of the pull request.
+#
+# samples: no debugger. Plain samples, as in round 9, then samples with the guard on: a kept
+# sample that goes on past a moment at which the guard acted reaches its real end. The job is
+# red when a kept sample prints no result or records an issue.
+#
+# gate: the canonical gate of the repository, scripts/test.sh (three groups in three
+# processes; a process that ends through the drain makes the script fail), N times with the
+# guard off and M times with it on. This is the gate the pull request has to pass, and its
+# rate of early exits with this test file was never measured. The job is red when a kept run
+# is red.
+
+# A run of this workflow is red when a kept sample prints no result or records an
+# issue, or when a kept run of the gate is red. Deaths in the plain phase are the
+# measurement, not a failure.
 
 on:
   push:
     branches: [test/evidence-dnc-macos-27]
+    paths:
+      - .github/workflows/dnc-probe.yml
+      - .omo/evidence/dnc-macos-27/samples.sh
+      - .omo/evidence/dnc-macos-27/gate.sh
+      - .omo/evidence/dnc-macos-27/analyze.py
+      - .omo/evidence/dnc-macos-27/stamp.py
+      - .omo/evidence/dnc-macos-27/leftovers.sh
+      - Package.swift
+      - Sources/**
+      - Tests/**
+      - scripts/**
 
 permissions: {}
 
 jobs:
-  harness:
+  samples:
     strategy:
       fail-fast: false
       matrix:
         runner: [xcode-27, macos-latest]
-        variant: [pr, main]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - name: System and session
         run: |
           echo "ProductVersion: $(sw_vers -productVersion)"
           swift --version 2>&1 | head -n 1
           echo "launchd session: $(launchctl managername)"
-          echo "time zone: $(date +%Z)"
-          echo "variant: ${{ matrix.variant }} | cores: $(sysctl -n hw.ncpu) | memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB"
-      - name: The variant (main is the test file of round 5, a9ce1b9, before any retry; pr is the file of this branch)
+          echo "cores: $(sysctl -n hw.ncpu) | memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB"
+      - name: The file of the two tests is that of the pull request
         run: |
           f=Tests/OpenMountTests/MountManagerTests.swift
-          if [ "${{ matrix.variant }}" = main ]; then
-            git show a9ce1b9:"$f" > "$f"
-          fi
-          echo "variant ${{ matrix.variant }}: waits of 30 s $(grep -c 'waitFor(30)' "$f") | waits of 10 s $(grep -c 'waitFor(10) {' "$f") | mount-again loops $(grep -c 'for attempt in 1...3 {' "$f") | request-again loops $(grep -c 'for _ in 1...3 {' "$f")"
-          echo "exit probe armed in the fixture: $(grep -c 'ExitProbe.arm()' Tests/OpenMountTests/support/Fixtures.swift)"
+          echo "waits of 10 s $(grep -c 'waitFor(10) {' "$f") | mount-again loops $(grep -c 'for attempt in 1...3 {' "$f")"
+          echo "probes in the fixture: exit $(grep -c 'ExitProbe.arm()' Tests/OpenMountTests/support/Fixtures.swift), symbols $(grep -c 'StopTrace.noteSymbols()' Tests/OpenMountTests/support/Fixtures.swift), guard $(grep -c 'MainRunLoopKeeper.arm()' Tests/OpenMountTests/support/Fixtures.swift)"
       - name: Build the tests once, so every sample runs the same binary
         run: swift build --build-tests
-      - name: The loss test alone, without the load of the suite
-        run: |
-          swift test --skip-build --filter probeDistributedNotificationLoss > "$RUNNER_TEMP/alone.log" 2>&1 || true
-          grep -E 'LOSS-PROBE|Test run with|recorded an issue' "$RUNNER_TEMP/alone.log" | cut -c1-700 || true
-      - name: distnoted log capture
-        run: |
-          log stream --predicate 'process == "distnoted"' --level info --style compact > "$RUNNER_TEMP/distnoted.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/distnoted.pid"
-      - name: Full suite samples
+      - name: Samples with the guard off (plain), then with it on (kept)
         env:
-          SAMPLES: ${{ matrix.runner == 'xcode-27' && '30' || '20' }}
-        run: |
-          tmp="$RUNNER_TEMP"
-          for i in $(seq 1 "$SAMPLES"); do
-            log="$tmp/suite-$i.log"
-            echo "=== sample $i starts at $(date -u +%H:%M:%SZ) ==="
-            touch "$tmp/suite-$i.started"
-            code=0
-            OM_EXIT_PROBE_LOG="$tmp/exit-$i.log" swift test --skip-build > "$log" 2>&1 || code=$?
-            echo "EXIT-CODE sample $i: swift test exited $code at $(date -u +%H:%M:%SZ)" | tee -a "$log"
-            grep -E 'Test run with|DNC-?2?-PROBE|LOSS-PROBE|STALL-PROBE|recorded an issue|Test (mountingPublishesThroughTheRealNotificationCenter|theExtensionsStartUpRequestIsAnsweredWithTheMountedDrives)\(\) (passed|failed) after' "$log" | cut -c1-1000 || true
-            procs=$(pgrep -f 'om-tests-|rclone' | wc -l | tr -d ' ')
-            roots=$(ls -d "${TMPDIR}"om-tests-* 2>/dev/null | wc -l | tr -d ' ')
-            mounts=$(mount | grep -c 'om-tests-' || true)
-            lines=0
-            if [ -f "$tmp/exit-$i.log" ]; then lines=$(wc -l < "$tmp/exit-$i.log" | tr -d ' '); fi
-            echo "LEFT sample $i: fixture processes $procs | fixture roots $roots | fixture mounts $mounts | exit probe lines $lines | load $(uptime | sed -E 's/.*load averages?: *//') | swap $(sysctl -n vm.swapusage | sed -E 's/ +/ /g')"
-            if [ "$procs" -gt 0 ]; then pgrep -fl 'om-tests-|rclone' | cut -c1-170 | head -n 6; fi
-            if ! grep -q 'Test run with' "$log"; then
-              echo "=== sample $i printed no result: swift test exited $code; the exit probe of this sample ==="
-              if [ -f "$tmp/exit-$i.log" ]; then cut -c1-400 "$tmp/exit-$i.log" | head -n 80; else echo "(no exit probe line: the process did not leave through exit())"; fi
-              echo "=== sample $i: the last 12 lines of its log ==="
-              tail -n 12 "$log" | cut -c1-200
-              sleep 5
-              mkdir -p "$tmp/crash-$i"
-              for d in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-                find "$d" -type f -newer "$tmp/suite-$i.started" -exec cp -n {} "$tmp/crash-$i/" \; 2>/dev/null || true
-              done
-              echo "diagnostic reports written since the sample started: $(ls "$tmp/crash-$i" | wc -l | tr -d ' ')"
-            fi
-            echo "=== sample $i ends at $(date -u +%H:%M:%SZ) ==="
-          done
-          mkdir -p "$tmp/crash-final"
-          for d in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            find "$d" -type f -newer "$tmp/suite-1.started" -exec cp -n {} "$tmp/crash-final/" \; 2>/dev/null || true
-          done
-          echo "diagnostic reports written since the first sample started: $(ls "$tmp/crash-final" | wc -l | tr -d ' ')"
-      - name: Stop the capture
-        run: |
-          kill -INT "$(cat "$RUNNER_TEMP/distnoted.pid")" 2>/dev/null || true
-          sleep 3
-          echo "distnoted capture: $(wc -l < "$RUNNER_TEMP/distnoted.log") lines"
-      - name: Every sample log, kept as an artifact
-        continue-on-error: true
+          NSUNBUFFEREDIO: YES
+          PLAIN: '8'
+          KEPT: ${{ matrix.runner == 'xcode-27' && '40' || '16' }}
+        run: bash .omo/evidence/dnc-macos-27/samples.sh "$PLAIN" "$KEPT" 2>&1 | tee "$RUNNER_TEMP/samples-output.txt"
+      - name: What the samples say
+        if: always()
+        run: python3 .omo/evidence/dnc-macos-27/analyze.py "$RUNNER_TEMP/samples" || true
+      - name: Keep every sample log
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: suite-logs-${{ matrix.runner }}-${{ matrix.variant }}
-          path: |
-            ${{ runner.temp }}/suite-*.log
-            ${{ runner.temp }}/alone.log
-            ${{ runner.temp }}/exit-*.log
-            ${{ runner.temp }}/distnoted.log
-            ${{ runner.temp }}/crash-*/
+          name: samples-${{ matrix.runner }}
+          path: ${{ runner.temp }}/samples/*
           retention-days: 14
-      - name: What the probes reported
-        run: python3 .omo/evidence/dnc-macos-27/analyze.py "$RUNNER_TEMP"
-      - name: The job is red when a sample failed or printed no result
+      - name: The job is red when a kept sample prints no result or records an issue
+        if: always()
         run: |
           red=0
-          for f in "$RUNNER_TEMP"/suite-*.log; do
-            if grep -q 'recorded an issue' "$f"; then red=1; fi
+          for f in "$RUNNER_TEMP/samples"/kept-*.log; do
+            case "$f" in *.exit.log) continue ;; esac
             if ! grep -q 'Test run with' "$f"; then echo "no result line in $(basename "$f")"; red=1; fi
+            if grep -q 'recorded an issue' "$f"; then echo "an issue was recorded in $(basename "$f")"; red=1; fi
           done
+          plain=$(ls "$RUNNER_TEMP/samples"/plain-*.log 2>/dev/null | grep -v -c 'exit.log' || true)
+          plain_dead=0
+          for f in "$RUNNER_TEMP/samples"/plain-*.log; do
+            case "$f" in *.exit.log) continue ;; esac
+            grep -q 'Test run with' "$f" || plain_dead=$((plain_dead + 1))
+          done
+          echo "plain samples $plain | without a result line $plain_dead"
           exit "$red"
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: System and session
+        run: |
+          echo "ProductVersion: $(sw_vers -productVersion)"
+          swift --version 2>&1 | head -n 1
+          echo "launchd session: $(launchctl managername)"
+          echo "cores: $(sysctl -n hw.ncpu) | memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB"
+      - name: The file of the two tests is that of the pull request
+        run: |
+          f=Tests/OpenMountTests/MountManagerTests.swift
+          echo "waits of 10 s $(grep -c 'waitFor(10) {' "$f") | mount-again loops $(grep -c 'for attempt in 1...3 {' "$f")"
+      - name: The gate as CI runs it, N times with the guard off, then M times with it on
+        env:
+          PLAIN: ${{ matrix.runner == 'xcode-27' && '8' || '6' }}
+          KEPT: ${{ matrix.runner == 'xcode-27' && '16' || '12' }}
+        run: bash .omo/evidence/dnc-macos-27/gate.sh "$PLAIN" "$KEPT" 2>&1 | tee "$RUNNER_TEMP/gate-output.txt"
+      - name: Keep the log of every run and of every group
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gate-${{ matrix.runner }}
+          path: ${{ runner.temp }}/gate/*
+          retention-days: 14
+      - name: The job is red when a kept run is red
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/gate-output.txt"
+          grep '^GATE-SUMMARY' "$f" || true
+          if ! grep -q -E '^GATE-SUMMARY kept: runs [1-9][0-9]* \| red 0 ' "$f"; then
+            echo "a kept run of the gate was red, or no kept run took place"
+            exit 1
+          fi

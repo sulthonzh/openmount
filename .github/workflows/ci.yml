@@ -36,39 +36,6 @@ jobs:
       - name: FinderSync extension builds
         run: ./scripts/build-findersync.sh
 
-  # Issue #110 was reported on macOS 27.2.1, while the job above runs on
-  # macos-latest (macOS 26 on arm64 at the time of writing). This leg runs
-  # the same build and test steps on the Xcode 27 image (macOS 27) and
-  # records the exact system version, so a break on that system shows up
-  # on the pull request instead of in a bug report. It is a separate job
-  # on purpose: the main-protection ruleset requires exactly the check
-  # named "build-and-test", so this leg is informational and cannot block
-  # a merge. Keep its build and test steps identical to the job above.
-  build-and-test-macos-27:
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: System and Swift version
-        run: |
-          sw_vers
-          swift --version
-
-      - name: Build
-        run: swift build
-
-      - name: Run tests (Swift Testing)
-        run: swift test
-
-      - name: Direct build + tests (swiftc)
-        run: |
-          ./scripts/build.sh release
-          ./scripts/test.sh
-
-      - name: FinderSync extension builds
-        run: ./scripts/build-findersync.sh
-
   # AGENTS.md rule 1: the attribution audit must pass after every
   # merge. Enforced here so the rule is a gate, not a habit.
   attribution-audit:
