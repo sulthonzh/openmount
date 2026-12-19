@@ -50,7 +50,19 @@ func noteSymbols() {
         }
         print(text)
     }
+    if let main = CFRunLoopGetMain() {
+        print("STOP-TRACE-MAINLOOP=" + String(describing: Unmanaged.passUnretained(main).toOpaque()))
+    }
+    print("STOP-TRACE-PID=\(ProcessInfo.processInfo.processIdentifier)")
     fflush(stdout)
+}
+
+// How long a detached task of a stop case waits before it stops the main run loop: one
+// second, unless EXITRULE_STOP_DELAY names another number of seconds (the tracer check
+// gives the debugger time to attach to the process).
+var stopDelay: UInt64 {
+    let text = ProcessInfo.processInfo.environment["EXITRULE_STOP_DELAY"] ?? "1"
+    return UInt64((Double(text) ?? 1) * 1_000_000_000)
 }
 
 // The exit hook: the stack of the thread that calls exit(), innermost frame first.
@@ -65,13 +77,31 @@ func armExitNote() {
     }
 }
 
-// The guard: when the main run loop returns with no run loop of the main thread
-// left under it, run it again.
+// KEEPER-BEGIN
+/// The guard of the main run loop. The drain of an async main process ends the process the
+/// moment the main run loop returns: on Apple platforms the run() of the main executor is
+/// CFRunLoopRun() whenever CoreFoundation is loaded (measured, run 50414787439), and a base
+/// run loop on the main thread returns only when it is stopped. This guard counts the run
+/// loops of the main thread that run in a common mode. When the innermost of them returns,
+/// it installs an observer for the run loops that start from then on, runs the main run
+/// loop again, and reports the moment through keeperNote. A fresh observer is needed for
+/// every re-entry: CoreFoundation skips an observer for as long as its callback has not
+/// returned, so one observer cannot see the end of a run loop it started itself (measured
+/// in the same run: the first version survived one stop and not two). Before it acts, the
+/// guard counts the CFRunLoopRunSpecific frames on the stack: one for the base run loop
+/// and one for every re-entry. More means a run loop nested under the innermost one has
+/// returned, and the count was off, which happens when the guard was installed inside a
+/// nested run loop; then only the count is corrected.
 enum MainRunLoopKeeper {
-    static var depth = 0
-    static var entries = 0
+    private static var reentries = 0
+    /// How many run loops of the main thread the guard keeps: the base one and one per re-entry.
+    private static var level = 1
 
-    static func install() {
+    /// Counts, from now on, the run loops of the main thread that run in a common mode.
+    /// `depth` is the number of them that were running already: 1 for the base run loop
+    /// of the drain, which was running before the first observer was installed.
+    static func watch(depth start: Int) {
+        var depth = start
         let observer = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault, CFRunLoopActivity.allActivities.rawValue, true, 0
         ) { _, activity in
@@ -80,10 +110,20 @@ enum MainRunLoopKeeper {
                 depth += 1
             case .exit:
                 depth -= 1
-                if depth == 0 {
-                    entries += 1
-                    note("keeper: the main run loop returned with nothing under it; running it again (entry \(entries))")
-                    CFRunLoopRun()
+                if depth <= 0 {
+                    let frames = Thread.callStackSymbols.filter { $0.contains("CFRunLoopRunSpecific +") }.count
+                    if frames > level {
+                        depth = frames - level
+                    } else {
+                        depth = 0
+                        reentries += 1
+                        level += 1
+                        MainRunLoopKeeper.keeperNote("the main run loop returned with no run loop under it at epoch "
+                            + String(format: "%.3f", Date().timeIntervalSince1970)
+                            + "; running it again (re-entry \(reentries))")
+                        MainRunLoopKeeper.watch(depth: 0)
+                        CFRunLoopRun()
+                    }
                 }
             default:
                 break
@@ -91,7 +131,16 @@ enum MainRunLoopKeeper {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
+
+    static func install() {
+        watch(depth: 1)
+    }
+
+    private static func keeperNote(_ text: String) {
+        note("keeper: " + text)
+    }
 }
+// KEEPER-END
 
 final class CancelTerminationDelegate: NSObject, NSApplicationDelegate {
     var calls = 0
@@ -291,13 +340,13 @@ struct ExitRule {
         case "cf-stop-from-detached":
             // The same stop, sent from a task that runs off the main actor.
             Task.detached {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: stopDelay)
                 CFRunLoopStop(CFRunLoopGetMain())
             }
         case "cf-stop-mode-from-detached":
             // The per-mode stop, the one that stays set across nested run loops.
             Task.detached {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: stopDelay)
                 stopModeOfMainRunLoop()
             }
         case "cf-stop-while-nested":
@@ -342,6 +391,43 @@ struct ExitRule {
             MainRunLoopKeeper.install()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { CFRunLoopStop(CFRunLoopGetMain()) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { CFRunLoopStop(CFRunLoopGetMain()) }
+        case "cf-stop-five-times-with-keeper":
+            // Five stops, each after the one before was survived: every re-entry needs an
+            // observer of its own.
+            MainRunLoopKeeper.install()
+            for n in 1...5 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(n) * 0.6) { CFRunLoopStop(CFRunLoopGetMain()) }
+            }
+        case "cf-stop-while-nested-with-keeper":
+            // A stop that ends a nested run loop with content of its own does not reach the
+            // base run loop, so the guard must not act: no keeper line before SURVIVED.
+            MainRunLoopKeeper.install()
+            kept.append(Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                note("case \(name): the nested run loop returned")
+            }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
+        case "cf-stop-with-keeper-installed-nested":
+            // The guard installed while a nested run loop of the main thread is the innermost
+            // one: a timer that fires inside that nested run loop installs it. The end of the
+            // nested run loop is not the end of the base run loop, so the guard must not act
+            // on it; it must act on the stop that ends the base run loop a second later.
+            kept.append(Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in })
+            kept.append(Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { _ in
+                MainRunLoopKeeper.install()
+            })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                note("case \(name): the nested run loop returned")
+            }
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                CFRunLoopStop(CFRunLoopGetMain())
+            }
 
         // ---- what the suite asks of AppKit ----
 
